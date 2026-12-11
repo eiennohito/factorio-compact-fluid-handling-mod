@@ -1,0 +1,771 @@
+-- Entity and hidden/cursor prototype definitions for Compact Fluid Handling.
+
+local shared = require("shared")
+local sprites = require("prototypes.sprites")
+
+local D = defines.direction
+local DIR_LIST = { D.north, D.east, D.south, D.west }
+local BIT_FOR_DIR = { [D.north] = 1, [D.east] = 2, [D.south] = 4, [D.west] = 8 }
+local CFH_ICON_DRAW_SPEC = { scale = 0.36, shift = { 0, 10.5 / 64 } }
+
+data:extend({
+  {
+    type = "recipe-category",
+    name = "cfh-passthrough",
+  },
+})
+
+local function build_pipe_connections(kind, local_mask, ug_distance, ug_category, normal_category, flow_dir)
+  local conns = {}
+  if kind == "gtu" then
+    local nc = {
+      direction = D.north,
+      position = { 0, 0 },
+    }
+    if flow_dir then
+      nc.flow_direction = flow_dir
+    end
+    if normal_category and normal_category ~= "default" then
+      nc.connection_category = normal_category
+    end
+    table.insert(conns, nc)
+  end
+  for _, dir in ipairs(DIR_LIST) do
+    if shared.has_bit(local_mask, BIT_FOR_DIR[dir]) then
+      local c = {
+        connection_type = "underground",
+        direction = dir,
+        position = { 0, 0 },
+        max_underground_distance = ug_distance,
+        hide_connection_info = true,
+      }
+      if flow_dir then
+        c.flow_direction = flow_dir
+      end
+      if ug_category and ug_category ~= "default" then
+        c.connection_category = ug_category
+      end
+      table.insert(conns, c)
+    end
+  end
+  return conns
+end
+
+local function build_furnace_pipe_connections(kind, local_mask, ug_distance, ug_category, normal_category)
+  return build_pipe_connections(kind, local_mask, ug_distance, ug_category, normal_category, "input-output")
+end
+
+local function make_guide_entity(gname, base_ptg, reach, volume, order_str, guide_cat)
+  local guide = util.table.deepcopy(base_ptg)
+  guide.name = gname
+  guide.icons = util.table.deepcopy(base_ptg.icons)
+  guide.icon = base_ptg.icon
+  guide.icon_size = base_ptg.icon_size
+  guide.localised_name = { "entity-name.cfh-guide" }
+  guide.flags = {
+    "not-selectable-in-game",
+    "not-blueprintable",
+    "not-deconstructable",
+    "not-on-map",
+    "hide-alt-info",
+    "not-flammable",
+    "not-repairable",
+    "not-upgradable",
+    "not-in-kill-statistics",
+    "placeable-off-grid",
+  }
+  guide.hidden = true
+  guide.hidden_in_factoriopedia = true
+  guide.minable = nil
+  guide.placeable_by = nil
+  guide.next_upgrade = nil
+  guide.fast_replaceable_group = nil
+  guide.factoriopedia_alternative = nil
+  guide.deconstruction_alternative = nil
+  guide.corpse = nil
+  guide.dying_explosion = nil
+  guide.collision_box = { { -0.1, -0.1 }, { 0.1, 0.1 } }
+  guide.collision_mask = { layers = {} }
+  guide.selection_box = nil
+  guide.pictures = nil
+  guide.visualization = nil
+  guide.disabled_visualization = nil
+  guide.frozen_patch = nil
+  guide.draw_fluid_icon_override = false
+  guide.circuit_connector = nil
+  guide.circuit_wire_max_distance = 0
+  guide.created_smoke = nil
+  guide.fluid_box = {
+    volume = volume or 100,
+    pipe_connections = build_pipe_connections("utu", 1, reach, guide_cat or "cfh-guide"),
+  }
+  if order_str then
+    guide.order = order_str
+  end
+  return guide
+end
+
+local SIBLINGS_BY_KIND = { gtu = {}, utu = {} }
+for _, t in ipairs(shared.TIERS) do
+  for _, k in ipairs({ "gtu", "utu" }) do
+    for m = 0, 15 do
+      table.insert(SIBLINGS_BY_KIND[k], shared.entity_name(t.id, k, m))
+    end
+  end
+end
+
+local function clone_base_pipe_to_ground(tier)
+  local src = data.raw["pipe-to-ground"][tier.source_pipe] or data.raw["pipe-to-ground"]["pipe-to-ground"]
+  return util.table.deepcopy(src)
+end
+
+local function make_cursor_tank(base_tank, base_ptg, tier, kind, local_mask, ug_mask, reach, icons, guide_cat, tier_cat)
+  local t = util.table.deepcopy(base_tank)
+  t.type = "storage-tank"
+  t.icons = util.table.deepcopy(icons)
+  t.icon = nil
+  t.icon_size = nil
+  t.flags = { "placeable-neutral", "player-creation" }
+  t.max_health = tier.max_health
+  t.fast_replaceable_group = "pipe"
+  t.next_upgrade = nil
+  t.additional_pastable_entities = nil
+  t.factoriopedia_alternative = nil
+  t.corpse = "pipe-remnants"
+  t.dying_explosion = "pipe-explosion"
+  t.resistances = base_ptg.resistances and util.table.deepcopy(base_ptg.resistances) or nil
+  t.collision_box = { { -0.29, -0.29 }, { 0.29, 0.29 } }
+  t.selection_box = { { -0.5, -0.5 }, { 0.5, 0.5 } }
+  t.two_direction_only = false
+  t.flow_length_in_ticks = 360
+  t.window_bounding_box = { { 0, 0 }, { 0, 0 } }
+  t.show_fluid_icon = false
+  t.show_fluid_visualization_when_in_cursor = true
+  t.pictures = {
+    picture = sprites.make_connector_pictures(tier, kind, local_mask, base_ptg and base_ptg.pictures),
+  }
+  t.circuit_connector = nil
+  t.circuit_wire_max_distance = 0
+  t.working_sound = nil
+  t.open_sound = nil
+  t.close_sound = nil
+  t.water_reflection = nil
+  t.fluid_box = {
+    volume = tier.volume,
+    pipe_covers = (kind == "gtu") and (base_ptg.fluid_box and base_ptg.fluid_box.pipe_covers or nil) or nil,
+    pipe_connections = build_pipe_connections(kind, ug_mask, reach, guide_cat or "cfh-guide", tier_cat),
+  }
+  return t
+end
+
+local function make_chiral_gtu_furnace(base_ptg, tier, mask, reach, icons, ug_cat, tier_cat, name, cost, next_upgrade, user_item)
+  local covers = base_ptg.fluid_box and base_ptg.fluid_box.pipe_covers
+  return {
+    type = "furnace",
+    name = name,
+    icons = util.table.deepcopy(icons),
+    localised_name = { "", { "entity-name.cfh-gtu", { "cfh-tier." .. tier.id } } },
+    localised_description = { "entity-description.cfh-gtu", tostring(reach) },
+    icon_draw_specification = util.table.deepcopy(CFH_ICON_DRAW_SPEC),
+    flags = { "placeable-neutral", "player-creation", "not-in-made-in", "no-automated-item-insertion", "no-automated-item-removal" },
+    hidden = true,
+    hidden_in_factoriopedia = true,
+    factoriopedia_alternative = shared.auto_name(tier.id, "gtu"),
+    max_health = tier.max_health,
+    corpse = "pipe-remnants",
+    dying_explosion = "pipe-explosion",
+    resistances = base_ptg.resistances and util.table.deepcopy(base_ptg.resistances) or nil,
+    fast_replaceable_group = "pipe",
+    next_upgrade = next_upgrade,
+    allow_copy_paste = true,
+    collision_box = { { -0.29, -0.29 }, { 0.29, 0.29 } },
+    selection_box = { { -0.5, -0.5 }, { 0.5, 0.5 } },
+    minable = { mining_time = 0.2, result = user_item, count = cost },
+    placeable_by = { { item = user_item, count = cost } },
+    use_mirroring = true,
+    show_recipe_icon = false,
+    show_recipe_icon_on_map = false,
+    show_fluid_visualization_when_in_cursor = true,
+    crafting_categories = { "cfh-passthrough" },
+    crafting_speed = 1,
+    source_inventory_size = 0,
+    result_inventory_size = 0,
+    energy_usage = "1W",
+    energy_source = { type = "void" },
+    graphics_set = {
+      animation = sprites.make_connector_pictures(tier, "gtu", mask, base_ptg and base_ptg.pictures),
+    },
+    graphics_set_flipped = {
+      animation = sprites.make_connector_pictures(tier, "gtu", shared.flip_mask_h(mask), base_ptg and base_ptg.pictures),
+    },
+    fluid_boxes = {
+      {
+        production_type = "input",
+        volume = tier.volume,
+        pipe_covers = covers and util.table.deepcopy(covers) or nil,
+        pipe_connections = build_furnace_pipe_connections("gtu", mask, reach, ug_cat, tier_cat),
+      },
+    },
+  }
+end
+
+local function make_connector_variants(tier, next_tier)
+  local kind_configs = { "gtu", "utu" }
+  local entities = {}
+  local items = {}
+
+  local base_ptg = clone_base_pipe_to_ground(tier)
+  local base_pipe = util.table.deepcopy(data.raw.pipe.pipe)
+  local base_tank = util.table.deepcopy(data.raw["storage-tank"]["storage-tank"])
+  local tier_order_prefix = tier.order or tier.id
+  local tier_cat = shared.tier_connection_category(tier.id)
+  local guide_cat = shared.tier_guide_category(tier.id)
+
+  for _, kind in ipairs(kind_configs) do
+    local user_item = shared.user_item_name(tier.id, kind)
+    local icons = sprites.make_connector_icons(tier, kind)
+    local reach = shared.tier_distance(tier.id, kind)
+    local kind_loc_key = (kind == "gtu") and "entity-name.cfh-gtu" or "entity-name.cfh-utu"
+    local tier_loc_key = "cfh-tier." .. tier.id
+
+    -- 1. User auto entity (underground connections use `guide_cat` so native yellow guide rays appear while holding)
+    -- Both `gtu-auto` and `utu-auto` use type="storage-tank" (two_direction_only=false) so cursor rotation
+    -- matches `*-preview` entities cleanly and connectors do not auto-rotate 180 deg on placement.
+    do
+      local auto_name = shared.auto_name(tier.id, kind)
+      local dflt_mask = (kind == "gtu") and shared.DEFAULT_GTU_LOCAL_MASK or shared.DEFAULT_UTU_LOCAL_MASK
+      local e = make_cursor_tank(base_tank, base_ptg, tier, kind, dflt_mask, 15, reach, icons, guide_cat, tier_cat)
+
+      e.name = auto_name
+      e.icons = util.table.deepcopy(icons)
+      e.icon = nil
+      e.icon_size = nil
+      e.localised_name = { "", { kind_loc_key, { tier_loc_key } } }
+      e.localised_description = { (kind == "gtu") and "entity-description.cfh-gtu" or "entity-description.cfh-utu", tostring(reach) }
+      e.icon_draw_specification = util.table.deepcopy(CFH_ICON_DRAW_SPEC)
+      e.flags = { "placeable-neutral", "player-creation" }
+      e.max_health = tier.max_health
+      e.fast_replaceable_group = "pipe"
+      e.next_upgrade = nil
+      e.factoriopedia_alternative = nil
+      e.minable = { mining_time = 0.2, result = user_item, count = 1 }
+      e.placeable_by = { { item = user_item, count = 1 } }
+      e.collision_box = { { -0.29, -0.29 }, { 0.29, 0.29 } }
+      e.selection_box = { { -0.5, -0.5 }, { 0.5, 0.5 } }
+      if shared.IS_NULLIUS then
+        e.order = tier_order_prefix .. "-" .. kind
+      end
+      table.insert(entities, e)
+    end
+
+    -- 2. Masks 0..15 real, preview, and cursor items
+    for mask = 0, 15 do
+      local ename = shared.entity_name(tier.id, kind, mask)
+      local pname = shared.preview_name(tier.id, kind, mask)
+      local cname = shared.cursor_item_name(tier.id, kind, mask)
+      local cost = shared.item_cost(kind, mask)
+
+      -- Real entity
+      local real = util.table.deepcopy(base_ptg)
+      real.name = ename
+      real.icons = util.table.deepcopy(icons)
+      real.icon = nil
+      real.icon_size = nil
+      real.localised_name = { "", { kind_loc_key, { tier_loc_key } } }
+      real.localised_description = { (kind == "gtu") and "entity-description.cfh-gtu" or "entity-description.cfh-utu", tostring(reach) }
+      real.icon_draw_specification = util.table.deepcopy(CFH_ICON_DRAW_SPEC)
+      real.flags = { "placeable-neutral", "player-creation", "not-in-made-in" }
+      real.hidden_in_factoriopedia = true
+      real.max_health = tier.max_health
+      real.fast_replaceable_group = "pipe"
+      real.factoriopedia_alternative = shared.auto_name(tier.id, kind)
+      real.collision_box = { { -0.29, -0.29 }, { 0.29, 0.29 } }
+      real.selection_box = { { -0.5, -0.5 }, { 0.5, 0.5 } }
+      real.pictures = sprites.make_connector_pictures(tier, kind, mask, base_ptg and base_ptg.pictures)
+      real.visualization = nil
+      real.disabled_visualization = nil
+      real.draw_fluid_icon_override = true
+      real.minable = { mining_time = 0.2, result = user_item, count = cost }
+      real.placeable_by = { { item = user_item, count = cost } }
+      real.fluid_box = {
+        volume = tier.volume,
+        pipe_covers = (kind == "gtu") and (base_ptg.fluid_box and base_ptg.fluid_box.pipe_covers or nil) or nil,
+        pipe_connections = build_pipe_connections(kind, mask, reach, tier_cat, tier_cat),
+      }
+      local pastable = {}
+      for _, sib in ipairs(SIBLINGS_BY_KIND[kind]) do
+        if sib ~= ename then
+          table.insert(pastable, sib)
+        end
+      end
+      real.additional_pastable_entities = pastable
+      if next_tier then
+        real.next_upgrade = shared.entity_name(next_tier.id, kind, mask)
+      else
+        real.next_upgrade = nil
+      end
+      if shared.IS_NULLIUS then
+        real.order = tier_order_prefix .. "-" .. kind .. "-m" .. tostring(mask)
+      end
+      table.insert(entities, real)
+
+      -- Preview entity (furnace with use_mirroring for chiral GTUs; storage-tank otherwise)
+      -- and Blueprint proxy entity (furnace with use_mirroring for chiral GTUs).
+      if kind == "gtu" and shared.is_chiral_gtu_mask(mask) then
+        local prev = make_chiral_gtu_furnace(base_ptg, tier, mask, reach, icons, guide_cat, tier_cat, pname, cost, nil, user_item)
+        if shared.IS_NULLIUS then
+          prev.order = tier_order_prefix .. "-" .. kind .. "-p" .. tostring(mask)
+        end
+        table.insert(entities, prev)
+
+        local bp_name = shared.bp_entity_name(tier.id, mask)
+        local bp_next = next_tier and shared.bp_entity_name(next_tier.id, mask) or nil
+        local bp_ent = make_chiral_gtu_furnace(base_ptg, tier, mask, reach, icons, tier_cat, tier_cat, bp_name, cost, bp_next, user_item)
+        if shared.IS_NULLIUS then
+          bp_ent.order = tier_order_prefix .. "-" .. kind .. "-bp" .. tostring(mask)
+        end
+        table.insert(entities, bp_ent)
+      else
+        local prev = make_cursor_tank(base_tank, base_ptg, tier, kind, mask, mask, reach, icons, guide_cat, tier_cat)
+        prev.name = pname
+        prev.localised_name = { "", { kind_loc_key, { tier_loc_key } } }
+        prev.localised_description = { (kind == "gtu") and "entity-description.cfh-gtu" or "entity-description.cfh-utu", tostring(reach) }
+        prev.flags = { "placeable-neutral", "player-creation", "not-in-made-in" }
+        prev.hidden = true
+        prev.hidden_in_factoriopedia = true
+        prev.placeable_by = { { item = user_item, count = cost } }
+        prev.minable = { mining_time = 0.2, result = user_item, count = cost }
+        if shared.IS_NULLIUS then
+          prev.order = tier_order_prefix .. "-" .. kind .. "-p" .. tostring(mask)
+        end
+        table.insert(entities, prev)
+      end
+
+      -- Hidden cursor item
+      local citem = {
+        type = "item",
+        name = cname,
+        icons = util.table.deepcopy(icons),
+        hidden = true,
+        hidden_in_factoriopedia = true,
+        flags = { "only-in-cursor", "not-stackable", "spawnable" },
+        subgroup = shared.IS_NULLIUS and "pipes" or "energy-pipe-distribution",
+        order = (shared.IS_NULLIUS and (tier_order_prefix .. "-z-" .. kind .. "-" .. mask) or ("z-cfh-" .. tier.id .. "-" .. kind .. "-" .. mask)),
+        place_result = pname,
+        stack_size = 1,
+      }
+      table.insert(items, citem)
+    end
+  end
+
+  data:extend(entities)
+  data:extend(items)
+end
+
+for idx, tier in ipairs(shared.TIERS) do
+  local next_tier = shared.TIERS[idx + 1]
+  make_connector_variants(tier, next_tier)
+end
+
+-- Exact-length single-direction guide dummies (`1..reach`, rotated N/E/S/W at runtime)
+do
+  local guide_entities = {}
+  local base_ptg = data.raw["pipe-to-ground"]["pipe-to-ground"]
+  if shared.ISOLATE_PIPE_TIERS then
+    for _, tier in ipairs(shared.TIERS) do
+      local src = clone_base_pipe_to_ground(tier)
+      local gcat = shared.tier_guide_category(tier.id)
+      local max_d = shared.tier_max_reach(tier.id)
+      for d = 1, max_d do
+        local order_str = shared.IS_NULLIUS and ((tier.order or tier.id) .. "-z-guide-" .. tostring(d)) or nil
+        table.insert(guide_entities, make_guide_entity(shared.guide_ray_name(tier.id, d), src, d, tier.volume, order_str, gcat))
+      end
+    end
+  else
+    for d = 1, shared.MAX_CFH_REACH do
+      local order_str = shared.IS_NULLIUS and ("nullius-z-guide-" .. tostring(d)) or nil
+      table.insert(guide_entities, make_guide_entity(shared.guide_ray_name(nil, d), base_ptg, d, 100, order_str, "cfh-guide"))
+    end
+  end
+  data:extend(guide_entities)
+end
+
+-- =========================================================================
+-- Underground One-Way Valve & Underground Small Pumps
+-- =========================================================================
+
+local has_cv = mods["configurable-valves"] ~= nil
+
+local function create_hidden_pump_gauge(gauge_name, is_input, reach, order_str, ug_cat)
+  local base_tank = util.table.deepcopy(data.raw["storage-tank"]["storage-tank"])
+  local pipe_conns
+  if is_input then
+    local ug_conn = {
+      connection_type = "underground",
+      direction = D.south,
+      position = { 0, 0 },
+      max_underground_distance = reach,
+      flow_direction = "input-output",
+    }
+    if ug_cat and ug_cat ~= "default" then
+      ug_conn.connection_category = ug_cat
+    end
+    pipe_conns = {
+      ug_conn,
+      {
+        connection_type = "linked",
+        flow_direction = "input-output",
+        linked_connection_id = 31113,
+        hide_connection_info = true,
+      },
+    }
+  else
+    local ug_conn = {
+      connection_type = "underground",
+      direction = D.north,
+      position = { 0, 0 },
+      max_underground_distance = reach,
+      flow_direction = "input-output",
+    }
+    if ug_cat and ug_cat ~= "default" then
+      ug_conn.connection_category = ug_cat
+    end
+    pipe_conns = {
+      {
+        connection_type = "linked",
+        flow_direction = "input-output",
+        linked_connection_id = 31113,
+        hide_connection_info = true,
+      },
+      ug_conn,
+    }
+  end
+
+  base_tank.name = gauge_name
+  base_tank.two_direction_only = false
+  base_tank.localised_name = { "entity-name.cfh-ug-pump-gauge" }
+  base_tank.flags = {
+    "not-repairable",
+    "not-on-map",
+    "not-deconstructable",
+    "not-blueprintable",
+    "not-flammable",
+    "not-upgradable",
+    "not-in-kill-statistics",
+    "placeable-off-grid",
+    "hide-alt-info",
+  }
+  base_tank.selectable_in_game = false
+  base_tank.selection_priority = 1
+  base_tank.hidden = true
+  base_tank.hidden_in_factoriopedia = true
+  base_tank.minable = nil
+  base_tank.placeable_by = nil
+  base_tank.max_health = 500
+  base_tank.collision_box = { { -0.29, -0.29 }, { 0.29, 0.29 } }
+  base_tank.collision_mask = { layers = {} }
+  base_tank.selection_box = { { -0.5, -0.5 }, { 0.5, 0.5 } }
+  base_tank.show_fluid_icon = false
+  base_tank.window_bounding_box = { { 0, 0 }, { 0, 0 } }
+  base_tank.pictures = {
+    picture = {
+      sheets = {
+        {
+          filename = "__core__/graphics/empty.png",
+          priority = "extra-high",
+          frames = 1,
+          width = 1,
+          height = 1,
+        },
+      },
+    },
+    fluid_background = { filename = "__core__/graphics/empty.png", width = 1, height = 1 },
+    window_background = { filename = "__core__/graphics/empty.png", width = 1, height = 1 },
+    flow_sprite = { filename = "__core__/graphics/empty.png", width = 1, height = 1 },
+    gas_flow = {
+      filename = "__core__/graphics/empty.png",
+      width = 1,
+      height = 1,
+      frame_count = 1,
+    },
+  }
+  base_tank.fluid_box = {
+    volume = 100,
+    pipe_connections = pipe_conns,
+    max_pipeline_extent = 1000000,
+  }
+  if order_str then
+    base_tank.order = order_str
+  end
+  return base_tank
+end
+
+local function make_flow_control_cursor_tank(opts)
+  local base_tank = util.table.deepcopy(data.raw["storage-tank"]["storage-tank"])
+  base_tank.name = opts.auto_name
+  base_tank.icons = util.table.deepcopy(opts.icons)
+  base_tank.icon = nil
+  base_tank.icon_size = nil
+  base_tank.localised_name = opts.localised_name
+  base_tank.localised_description = opts.localised_description
+  base_tank.icon_draw_specification = util.table.deepcopy(CFH_ICON_DRAW_SPEC)
+  base_tank.flags = { "placeable-neutral", "player-creation" }
+  base_tank.hidden = true
+  base_tank.hidden_in_factoriopedia = true
+  base_tank.factoriopedia_alternative = opts.real_name
+  base_tank.minable = { mining_time = 0.2, result = opts.real_name, count = 1 }
+  base_tank.placeable_by = { { item = opts.real_name, count = 1 } }
+  base_tank.max_health = opts.max_health
+  base_tank.corpse = "pipe-remnants"
+  base_tank.dying_explosion = "pipe-explosion"
+  base_tank.resistances = opts.resistances and util.table.deepcopy(opts.resistances) or nil
+  base_tank.fast_replaceable_group = "pipe"
+  base_tank.next_upgrade = nil
+  base_tank.additional_pastable_entities = nil
+  base_tank.collision_box = { { -0.29, -0.29 }, { 0.29, 0.29 } }
+  base_tank.selection_box = { { -0.5, -0.5 }, { 0.5, 0.5 } }
+  base_tank.two_direction_only = false
+  base_tank.flow_length_in_ticks = 360
+  base_tank.window_bounding_box = { { 0, 0 }, { 0, 0 } }
+  base_tank.show_fluid_icon = false
+  base_tank.show_fluid_visualization_when_in_cursor = true
+  base_tank.pictures = { picture = opts.picture }
+  base_tank.circuit_connector = nil
+  base_tank.circuit_wire_max_distance = 0
+  base_tank.working_sound = nil
+  base_tank.open_sound = nil
+  base_tank.close_sound = nil
+  base_tank.water_reflection = nil
+  base_tank.fluid_box = {
+    volume = opts.volume or 200,
+    pipe_connections = build_pipe_connections("utu", 5, opts.distance, opts.guide_cat or "cfh-guide"),
+  }
+  if opts.order then
+    base_tank.order = opts.order .. "-auto"
+  end
+  return base_tank
+end
+
+local function make_ug_pump(cfg)
+  local src_pump = data.raw.pump[cfg.source_pump] or data.raw.pump["pump"]
+  local pump_cat = shared.tier_connection_category(cfg.tier_id)
+  local guide_cat = shared.tier_guide_category(cfg.tier_id)
+
+  local function build_pump_base(name)
+    local p = util.table.deepcopy(src_pump)
+    p.name = name
+    p.icons = sprites.make_pump_icons(cfg.plate_tint, cfg.trim_tint)
+    p.icon = nil
+    p.icon_size = nil
+    p.localised_name = cfg.localised_name
+    p.localised_description = { "entity-description.cfh-ug-pump", tostring(cfg.distance) }
+    p.icon_draw_specification = util.table.deepcopy(CFH_ICON_DRAW_SPEC)
+    p.flags = { "placeable-neutral", "player-creation" }
+    p.minable = { mining_time = 0.2, result = cfg.name, count = 1 }
+    p.placeable_by = { { item = cfg.name, count = 1 } }
+    p.max_health = cfg.max_health
+    p.fast_replaceable_group = "pipe"
+    p.next_upgrade = cfg.next_upgrade
+    p.collision_box = { { -0.29, -0.29 }, { 0.29, 0.29 } }
+    p.selection_box = { { -0.5, -0.5 }, { 0.5, 0.5 } }
+    p.pumping_speed = cfg.pumping_speed
+    p.energy_usage = cfg.energy_usage
+    p.animations = sprites.make_pump_animations(cfg.plate_tint, cfg.trim_tint)
+    p.fluid_animation = nil
+    p.glass_pictures = nil
+    p.wagon_connection_graphics = nil
+    p.circuit_wire_max_distance = default_circuit_wire_max_distance
+    if cfg.order then
+      p.order = cfg.order
+    end
+    return p
+  end
+
+  -- Plain "just pump" prototype: direct underground South (input) and North (output) connections,
+  -- NOT registered in mod-configurable-valves so default placement is a plain powered pump with native I-guides.
+  local p = build_pump_base(cfg.name)
+  local pc_in = {
+    connection_type = "underground",
+    direction = D.south,
+    position = { 0, 0 },
+    max_underground_distance = cfg.distance,
+    flow_direction = "input",
+  }
+  local pc_out = {
+    connection_type = "underground",
+    direction = D.north,
+    position = { 0, 0 },
+    max_underground_distance = cfg.distance,
+    flow_direction = "output",
+  }
+  if pump_cat and pump_cat ~= "default" then
+    pc_in.connection_category = pump_cat
+    pc_out.connection_category = pump_cat
+  end
+  p.fluid_box = {
+    volume = cfg.volume,
+    pipe_connections = { pc_in, pc_out },
+  }
+
+  local p_auto = make_flow_control_cursor_tank({
+    auto_name = cfg.name .. "-auto",
+    real_name = cfg.name,
+    icons = p.icons,
+    localised_name = p.localised_name,
+    localised_description = p.localised_description,
+    max_health = cfg.max_health,
+    resistances = p.resistances,
+    volume = cfg.volume,
+    distance = cfg.distance,
+    guide_cat = guide_cat,
+    picture = sprites.make_pump_pictures(cfg.plate_tint, cfg.trim_tint),
+    order = cfg.order,
+  })
+
+  if has_cv then
+    local cv_name = cfg.name .. "-cv"
+    local p_cv = build_pump_base(cv_name)
+    p_cv.hidden = true
+    p_cv.hidden_in_factoriopedia = true
+    p_cv.factoriopedia_alternative = cfg.name
+    p_cv.next_upgrade = cfg.next_upgrade and (cfg.next_upgrade .. "-cv") or nil
+    p_cv.additional_pastable_entities = { cfg.name }
+    p.additional_pastable_entities = { cv_name }
+    p_cv.fluid_box = {
+      volume = cfg.volume,
+      pipe_connections = {
+        { connection_type = "linked", flow_direction = "output", linked_connection_id = 31114, hide_connection_info = true },
+        { connection_type = "linked", flow_direction = "input",  linked_connection_id = 31112, hide_connection_info = true },
+      },
+    }
+    local g_in  = create_hidden_pump_gauge(cfg.gauge_base .. "-input",  true,  cfg.distance, cfg.order, pump_cat)
+    local g_out = create_hidden_pump_gauge(cfg.gauge_base .. "-output", false, cfg.distance, cfg.order, pump_cat)
+    data:extend({ p, p_auto, p_cv, g_in, g_out })
+
+    local cv_data = data.raw["mod-data"] and data.raw["mod-data"]["mod-configurable-valves"]
+    if cv_data and cv_data.data and cv_data.data.valves then
+      cv_data.data.valves[cv_name] = {
+        name = cv_name,
+        gauge_name = cfg.gauge_base,
+        ignore_techs = true,
+      }
+    end
+  else
+    data:extend({ p, p_auto })
+  end
+end
+
+-- Underground One-Way Valve
+do
+  local valve_tint_plate = shared.IS_NULLIUS
+    and { r = 0.78, g = 0.58, b = 0.44, a = 1 }
+    or  { r = 0.74, g = 0.75, b = 0.69, a = 1 }
+  local valve_tint_trim = { r = 0.96, g = 0.74, b = 0.20, a = 1 }
+
+  local valve_tier = shared.IS_NULLIUS and "n1" or "t1"
+  local valve_cat = shared.tier_connection_category(valve_tier)
+  local valve_guide_cat = shared.tier_guide_category(valve_tier)
+  local valve_pc_in = {
+    connection_type = "underground",
+    direction = D.south,
+    position = { 0, 0 },
+    max_underground_distance = shared.VALVE_DISTANCE,
+    flow_direction = "input-output",
+  }
+  local valve_pc_out = {
+    connection_type = "underground",
+    direction = D.north,
+    position = { 0, 0 },
+    max_underground_distance = shared.VALVE_DISTANCE,
+    flow_direction = "output",
+  }
+  if valve_cat and valve_cat ~= "default" then
+    valve_pc_in.connection_category = valve_cat
+    valve_pc_out.connection_category = valve_cat
+  end
+
+  local valve = {
+    type = "valve",
+    name = shared.VALVE_NAME,
+    icons = sprites.make_valve_icons(valve_tint_plate, valve_tint_trim),
+    localised_name = { "entity-name.cfh-ug-one-way-valve" },
+    localised_description = { "entity-description.cfh-ug-one-way-valve", tostring(shared.VALVE_DISTANCE) },
+    icon_draw_specification = util.table.deepcopy(CFH_ICON_DRAW_SPEC),
+    flags = { "placeable-neutral", "player-creation" },
+    minable = { mining_time = 0.2, result = shared.VALVE_NAME, count = 1 },
+    placeable_by = { { item = shared.VALVE_NAME, count = 1 } },
+    max_health = shared.IS_NULLIUS and 200 or 150,
+    corpse = "pipe-remnants",
+    dying_explosion = "pipe-explosion",
+    fast_replaceable_group = "pipe",
+    collision_box = { { -0.29, -0.29 }, { 0.29, 0.29 } },
+    selection_box = { { -0.5, -0.5 }, { 0.5, 0.5 } },
+    mode = "one-way",
+    flow_rate = 5,
+    show_fluid_visualization_when_in_cursor = true,
+    animations = sprites.make_valve_animations(valve_tint_plate, valve_tint_trim),
+    fluid_box = {
+      volume = 200,
+      pipe_connections = { valve_pc_in, valve_pc_out },
+    },
+  }
+  if shared.IS_NULLIUS then
+    valve.order = "nullius-dg"
+  end
+  local valve_auto = make_flow_control_cursor_tank({
+    auto_name = shared.VALVE_NAME .. "-auto",
+    real_name = shared.VALVE_NAME,
+    icons = valve.icons,
+    localised_name = valve.localised_name,
+    localised_description = valve.localised_description,
+    max_health = valve.max_health,
+    volume = 200,
+    distance = shared.VALVE_DISTANCE,
+    guide_cat = valve_guide_cat,
+    picture = sprites.make_valve_animations(valve_tint_plate, valve_tint_trim),
+    order = valve.order,
+  })
+  data:extend({ valve, valve_auto })
+end
+
+-- Underground Small Pump 1
+make_ug_pump({
+  name = "cfh-ug-small-pump-1",
+  tier_id = shared.IS_NULLIUS and "n1" or "t1",
+  source_pump = shared.IS_NULLIUS and "nullius-small-pump-1" or "pump",
+  gauge_base = "cfh-ug-pump-gauge-1",
+  distance = shared.IS_NULLIUS and 15 or 10,
+  max_health = shared.IS_NULLIUS and 120 or 150,
+  volume = shared.IS_NULLIUS and 400 or 200,
+  pumping_speed = 10,
+  energy_usage = "15kW",
+  plate_tint = shared.IS_NULLIUS
+    and { r = 0.78, g = 0.56, b = 0.44, a = 1 }
+    or  { r = 0.74, g = 0.75, b = 0.69, a = 1 },
+  trim_tint = { r = 0.26, g = 0.82, b = 0.45, a = 1 },
+  localised_name = shared.IS_NULLIUS
+    and { "entity-name.cfh-ug-small-pump-t", "1" }
+    or  { "entity-name.cfh-ug-small-pump" },
+  next_upgrade = shared.IS_NULLIUS and "cfh-ug-small-pump-2" or nil,
+  order = shared.IS_NULLIUS and "nullius-dp" or nil,
+})
+
+-- Underground Small Pump 2 (Nullius only, Tier 4 pipe alignment)
+if shared.IS_NULLIUS then
+  make_ug_pump({
+    name = "cfh-ug-small-pump-2",
+    tier_id = "n3",
+    source_pump = "nullius-small-pump-2",
+    gauge_base = "cfh-ug-pump-gauge-2",
+    distance = 23,
+    max_health = 180,
+    volume = 400,
+    pumping_speed = 20,
+    energy_usage = "25kW",
+    plate_tint = { r = 0.92, g = 0.88, b = 0.72, a = 1 },
+    trim_tint  = { r = 1.00, g = 0.82, b = 0.24, a = 1 },
+    localised_name = { "entity-name.cfh-ug-small-pump-t", "2" },
+    next_upgrade = nil,
+    order = "nullius-fq",
+  })
+end

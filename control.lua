@@ -1,0 +1,825 @@
+-- Control stage entry point for Compact Fluid Handling.
+
+local shared = require("shared")
+local core = require("scripts.core")
+local guides = require("scripts.guides")
+local drag = require("scripts.drag")
+local verify = require("scripts.verify")
+
+local D = defines.direction
+
+local INPUT_TO_BIT = {
+  ["cfh-toggle-n"]     = 1,
+  ["cfh-toggle-n-alt"] = 1,
+  ["cfh-toggle-e"]     = 2,
+  ["cfh-toggle-e-alt"] = 2,
+  ["cfh-toggle-s"]     = 4,
+  ["cfh-toggle-s-alt"] = 4,
+  ["cfh-toggle-w"]     = 8,
+  ["cfh-toggle-w-alt"] = 8,
+}
+
+local PIPE_RELATED_TYPES = {
+  ["pipe"] = true,
+  ["pipe-to-ground"] = true,
+  ["valve"] = true,
+  ["pump"] = true,
+  ["storage-tank"] = true,
+}
+
+local function is_pipe_related_entity(entity)
+  if not (entity and entity.valid) then return false end
+  local inner = core.effective_name(entity)
+  if shared.is_transient_entity(inner) then return false end
+  local etype = (entity.type == "entity-ghost") and entity.ghost_type or entity.type
+  if PIPE_RELATED_TYPES[etype] then
+    return true
+  end
+  local fc = entity.fluids_count
+  return fc ~= nil and fc > 0
+end
+
+local function init_storage()
+  storage.cursors = storage.cursors or {}
+  storage.replaced = storage.replaced or {}
+  storage.replaced_fc = storage.replaced_fc or {}
+  storage.guides = storage.guides or {}
+  storage.pre_build = storage.pre_build or {}
+  storage.drag = storage.drag or {}
+  storage.cv_pump_was_one_way = storage.cv_pump_was_one_way or {}
+  storage.cv_pump_cycle_steps = storage.cv_pump_cycle_steps or {}
+  storage.recent_placed = storage.recent_placed or {}
+  storage.recent_seq = storage.recent_seq or 0
+  storage.cursor_fluid = storage.cursor_fluid or {}
+  storage.cursor_tier = storage.cursor_tier or {}
+  storage.overlays = storage.overlays or {}
+  storage.overlays_by_pos = storage.overlays_by_pos or {}
+  storage.overlay_pos_for_uid = storage.overlay_pos_for_uid or {}
+end
+
+local function update_cursor_fluid_from_entity(player, entity, tier_override, fallback_fluid)
+  if not (player and player.valid and player.index) then return end
+  storage.cursor_fluid = storage.cursor_fluid or {}
+  storage.cursor_tier = storage.cursor_tier or {}
+  if entity and entity.valid then
+    storage.cursor_fluid[player.index] = core.get_entity_fluid_id(entity) or fallback_fluid
+  else
+    storage.cursor_fluid[player.index] = fallback_fluid
+  end
+  if tier_override ~= nil then
+    storage.cursor_tier[player.index] = tier_override
+  end
+end
+
+script.on_init(function()
+  init_storage()
+end)
+
+script.on_configuration_changed(function()
+  init_storage()
+  guides.clear_legacy_crossing_renders()
+  core.cleanup_orphaned_auto_entities()
+  core.cleanup_legacy_pump_gauges()
+  core.sync_all_cv_pump_gauges()
+  core.sync_all_overlays()
+end)
+
+-- =========================================================================
+-- Cursor tracking & switching between `*-auto` and `*-m<M>-cursor`
+-- =========================================================================
+
+local function get_cursor_info(player)
+  if not (player and player.valid) then return nil end
+  local cs = player.cursor_stack
+  if cs and cs.valid and cs.valid_for_read then
+    return shared.parse_item_name(cs.name)
+  end
+  local cg = player.cursor_ghost
+  if cg then
+    local raw = (type(cg) == "string") and cg or cg.name
+    local name = (type(raw) == "string") and raw or (raw and raw.name)
+    return shared.parse_item_name(name)
+  end
+  return nil
+end
+
+local function try_mutate_cursor(player, toggle_world_bit, event)
+  local cinfo = get_cursor_info(player)
+  if not cinfo then return false end
+
+  local st = storage.cursors[player.index]
+  local raw_pos = (event and (not event.in_gui) and event.cursor_position) or (st and st.last_pos) or player.position
+  local gx = raw_pos.x or raw_pos[1]
+  local gy = raw_pos.y or raw_pos[2]
+  local gpos = { x = math.floor(gx) + 0.5, y = math.floor(gy) + 0.5 }
+  local build_dir = (event and event.cursor_direction) or (st and st.dir) or D.north
+
+  local preferred_fluid = (storage.cursor_fluid and storage.cursor_fluid[player.index]) or nil
+  local local_mask = core.compute_toggled_cursor_mask(cinfo, player.surface, gpos, build_dir, toggle_world_bit, st and st.mirrored, core.get_player_recent_set(player), preferred_fluid)
+
+  local cursor_item_name = shared.cursor_item_name(cinfo.tier, cinfo.kind, local_mask)
+  local cs = player.cursor_stack
+  if cs and cs.valid and cs.valid_for_read then
+    if not core.safe_return_cursor_to_inventory(player) then
+      return false
+    end
+    cs.set_stack({ name = cursor_item_name, count = 1 })
+  else
+    player.cursor_ghost = cursor_item_name
+  end
+
+  storage.cursors[player.index] = {
+    user_item = cinfo.user_item,
+    tier = cinfo.tier,
+    kind = cinfo.kind,
+    dir = build_dir,
+    last_pos = gpos,
+    mirrored = false,
+  }
+  guides.refresh_for_player(player)
+  return true
+end
+
+local function try_mutate_hovered(player, toggle_world_bit, cursor_pos)
+  local target = player.selected
+  local is_ours = target and target.valid and shared.parse_entity_name(core.effective_name(target)) ~= nil
+  if (not is_ours) and cursor_pos and player.surface and player.surface.valid then
+    local found = core.find_connector_at(player.surface, cursor_pos)
+    if found and found.valid then
+      target = found
+    end
+  end
+  if not (target and target.valid) then return false end
+
+  local info = shared.parse_entity_name(core.effective_name(target))
+  if not info or info.is_preview then return false end
+
+  local new_e, changed = core.mutate_entity(target, toggle_world_bit, player)
+  if changed and new_e and new_e.valid then
+    player.selected = new_e
+    guides.refresh_on_surface(new_e.surface)
+  end
+  return true
+end
+
+for input_name, bit_val in pairs(INPUT_TO_BIT) do
+  script.on_event(input_name, function(event)
+    local player = game.get_player(event.player_index)
+    if not (player and player.valid) then return end
+
+    storage.cursors[player.index] = storage.cursors[player.index] or {}
+    if event.cursor_position then
+      storage.cursors[player.index].last_pos = event.cursor_position
+    end
+    if event.cursor_direction then
+      storage.cursors[player.index].dir = event.cursor_direction
+    end
+
+    if get_cursor_info(player) then
+      try_mutate_cursor(player, bit_val, event)
+    else
+      try_mutate_hovered(player, bit_val, event.cursor_position)
+    end
+  end)
+end
+
+local function handle_flip_input(event)
+  if event.in_gui then return end
+  local player = game.get_player(event.player_index)
+  if not (player and player.valid) then return end
+  if player.is_cursor_blueprint() then return end
+
+  local cinfo = get_cursor_info(player)
+  if cinfo then
+    if (not cinfo.is_auto) and cinfo.kind == "gtu" and cinfo.mask and shared.is_chiral_gtu_mask(cinfo.mask) then
+      storage.cursors[player.index] = storage.cursors[player.index] or {}
+      storage.cursors[player.index].mirrored = not (storage.cursors[player.index].mirrored == true)
+    end
+    return
+  end
+
+  local target = player.selected
+  if not (target and target.valid) then return end
+  if target.force and player.force and player.force.is_enemy(target.force) then return end
+
+  local is_horizontal = (event.input_name == "cfh-flip-h")
+  local new_e, flipped = core.flip_entity_in_place(target, is_horizontal)
+  if flipped and new_e and new_e.valid then
+    player.selected = new_e
+    guides.refresh_on_surface(new_e.surface)
+  end
+end
+
+script.on_event("cfh-flip-h", handle_flip_input)
+script.on_event("cfh-flip-v", handle_flip_input)
+
+-- =========================================================================
+-- Build, pre-build, pipette, settings paste, cursor & mining events
+-- =========================================================================
+
+script.on_event(defines.events.on_pre_build, function(event)
+  local player = game.get_player(event.player_index)
+  if not (player and player.valid) then return end
+
+  storage.cursors[player.index] = storage.cursors[player.index] or {}
+  storage.cursors[player.index].last_pos = event.position
+  storage.cursors[player.index].dir = event.direction
+
+  storage.pre_build = storage.pre_build or {}
+  storage.pre_build[player.index] = {
+    pos = { x = event.position.x or event.position[1], y = event.position.y or event.position[2] },
+    dir = event.direction,
+    created_by_moving = (event.created_by_moving == true),
+    tick = game.tick,
+  }
+
+  local surface = player.surface
+  if not (surface and surface.valid) then return end
+  storage.replaced_fc = storage.replaced_fc or {}
+  storage.replaced_fc[player.index] = nil
+
+  local existing, existing_info = core.find_connector_at(surface, event.position)
+  if existing and existing.valid and existing_info and not existing_info.is_preview then
+    local is_gh = core.is_ghost(existing)
+    local wmask = core.get_connector_world_mask(existing)
+    storage.replaced[player.index] = {
+      tier = existing_info.tier,
+      kind = existing_info.kind,
+      dir = existing.direction,
+      wmask = wmask,
+      old_local_mask = existing_info.is_auto and ((existing_info.kind == "gtu") and shared.DEFAULT_GTU_LOCAL_MASK or shared.DEFAULT_UTU_LOCAL_MASK) or existing_info.mask,
+      old_cost = is_gh and 0 or (existing_info.is_auto and 1 or shared.item_cost(existing_info.kind, wmask)),
+      health_ratio = core.get_health_ratio(existing),
+      was_ghost = is_gh,
+      tick = game.tick,
+    }
+  else
+    storage.replaced[player.index] = nil
+    local px = event.position.x or event.position[1]
+    local py = event.position.y or event.position[2]
+    local area = { { px - 0.35, py - 0.35 }, { px + 0.35, py + 0.35 } }
+    for _, ge in ipairs(surface.find_entities_filtered({ area = area, type = "entity-ghost" })) do
+      if ge.valid and shared.is_flow_control_entity(ge.ghost_name) then
+        storage.replaced_fc[player.index] = {
+          ghost_name = ge.ghost_name,
+          dir = ge.direction,
+          pos = { x = ge.position.x, y = ge.position.y },
+          tick = game.tick,
+        }
+        break
+      end
+    end
+  end
+end)
+
+script.on_event(defines.events.on_built_entity, function(event)
+  local entity = event.entity
+  if not (entity and entity.valid) then return end
+  local player = game.get_player(event.player_index)
+  local recordable = player and player.valid and (not player.is_cursor_blueprint())
+  local pb = player and storage.pre_build and storage.pre_build[player.index] or nil
+  if player and storage.pre_build then
+    storage.pre_build[player.index] = nil
+  end
+  if pb then
+    local pbx = pb.pos and pb.pos.x
+    local pby = pb.pos and pb.pos.y
+    if (game.tick - (pb.tick or 0)) > 2
+      or (not pbx) or math.abs(pbx - entity.position.x) > 0.6 or math.abs(pby - entity.position.y) > 0.6 then
+      pb = nil
+    end
+  end
+
+  local replaced_fc = player and storage.replaced_fc and storage.replaced_fc[player.index] or nil
+  if player and storage.replaced_fc then
+    storage.replaced_fc[player.index] = nil
+  end
+  if replaced_fc then
+    local rx = replaced_fc.pos and replaced_fc.pos.x
+    local ry = replaced_fc.pos and replaced_fc.pos.y
+    if (game.tick - (replaced_fc.tick or 0)) > 2
+      or (not rx) or math.abs(rx - entity.position.x) > 0.6 or math.abs(ry - entity.position.y) > 0.6 then
+      replaced_fc = nil
+    end
+  end
+
+  local ename = core.effective_name(entity)
+  local fc = shared.FLOW_CONTROL_AUTO_TO_REAL[ename]
+  if fc then
+    if player then
+      drag.clear(player.index)
+      storage.replaced[player.index] = nil
+    end
+    local final_ent = core.replace_flow_control_auto(entity, player, replaced_fc)
+    if final_ent and final_ent.valid then
+      local evicted = false
+      if recordable then
+        evicted = core.record_recent_placed(player, final_ent)
+        update_cursor_fluid_from_entity(player, final_ent, fc.tier)
+      end
+      local ch_pos = (not evicted) and final_ent.position or nil
+      guides.refresh_on_surface(final_ent.surface, nil, ch_pos)
+    elseif player and player.valid and player.surface and player.surface.valid then
+      guides.refresh_on_surface(player.surface)
+    end
+    return
+  end
+
+  local info = shared.parse_entity_name(ename)
+
+  if not info then
+    if shared.CV_TO_PUMP[ename] then
+      core.sync_cv_pump_gauges(entity)
+      core.sync_cv_pump_one_way_state(entity)
+      if entity.type ~= "entity-ghost" then
+        core.cleanup_mismatched_pump_gauges_at(entity.surface, entity.position, ename)
+      end
+    elseif entity.type ~= "entity-ghost" and is_pipe_related_entity(entity) then
+      core.cleanup_mismatched_pump_gauges_at(entity.surface, entity.position, nil)
+    end
+    if shared.PUMP_NAMES[ename] or shared.CV_TO_PUMP[ename] or ename == shared.VALVE_NAME then
+      core.sync_overlays(entity)
+    end
+    if is_pipe_related_entity(entity) then
+      if player then
+        drag.clear(player.index)
+      end
+      if recordable then
+        local _, max_ug = core.get_underground_port_mask(entity)
+        if max_ug and max_ug > 0 then
+          core.record_recent_placed(player, entity)
+          update_cursor_fluid_from_entity(player, entity)
+        end
+      end
+      guides.refresh_on_surface(entity.surface)
+    end
+    return
+  end
+
+  -- Blueprints or explicit non-auto placements already carry their final mask; do not autoconnect over them
+  if not info.is_auto and not info.is_preview then
+    if player then
+      drag.clear(player.index)
+    end
+    if entity.type ~= "entity-ghost" then
+      core.cleanup_mismatched_pump_gauges_at(entity.surface, entity.position, nil)
+    end
+    local final_ent = (entity.mirroring or info.is_bp) and core.normalize_connector(entity) or entity
+    if final_ent and final_ent.valid then
+      core.sync_overlays(final_ent)
+      local evicted = false
+      if recordable then
+        evicted = core.record_recent_placed(player, final_ent)
+        update_cursor_fluid_from_entity(player, final_ent, info.tier)
+      end
+      local ch_pos = (not evicted) and final_ent.position or nil
+      guides.refresh_on_surface(final_ent.surface, nil, ch_pos)
+    end
+    return
+  end
+
+  local cinfo = player and get_cursor_info(player) or nil
+  local replaced = player and storage.replaced[player.index] or nil
+  if replaced and (game.tick - (replaced.tick or 0)) > 2 then
+    replaced = nil
+  end
+  if player then
+    storage.replaced[player.index] = nil
+  end
+
+  local build_cursor = cinfo
+  if info.is_preview and (not build_cursor or build_cursor.is_auto) then
+    build_cursor = { tier = info.tier, kind = info.kind, is_auto = false, mask = info.mask, user_item = shared.user_item_name(info.tier, info.kind) }
+  elseif (not build_cursor) and info.is_auto then
+    build_cursor = { tier = info.tier, kind = info.kind, is_auto = true, user_item = shared.user_item_name(info.tier, info.kind) }
+  end
+
+  local build_dir = (pb and pb.dir) or entity.direction
+  local recent_set = player and core.get_player_recent_set(player) or nil
+  local preferred_fluid = (player and player.valid and storage.cursor_fluid and storage.cursor_fluid[player.index]) or nil
+  local final_e, locked_fluid, fluid_propagated
+  local drag_handled = false
+
+  if info.kind == "utu" and info.is_auto and build_cursor and build_cursor.is_auto and (not replaced) and recordable then
+    if pb and pb.created_by_moving then
+      drag_handled, final_e, locked_fluid = drag.handle_drag_build(entity, player, info, build_dir)
+    end
+  elseif player then
+    drag.clear(player.index)
+  end
+
+  if not drag_handled then
+    final_e, locked_fluid, fluid_propagated = core.apply_on_built(entity, player, build_cursor, replaced, recent_set, preferred_fluid)
+    if final_e and final_e.valid and info.kind == "utu" and build_cursor and build_cursor.is_auto and (not replaced) and recordable then
+      if not (pb and pb.created_by_moving) then
+        drag.start_session(player, final_e, info, build_dir, locked_fluid)
+      else
+        drag.clear(player.index)
+      end
+    elseif player then
+      drag.clear(player.index)
+    end
+  end
+  local evicted = false
+  if recordable and final_e and final_e.valid then
+    evicted = core.record_recent_placed(player, final_e)
+    if core.is_ghost(final_e) then
+      storage.cursor_fluid = storage.cursor_fluid or {}
+      storage.cursor_tier = storage.cursor_tier or {}
+      storage.cursor_fluid[player.index] = locked_fluid
+      storage.cursor_tier[player.index] = info.tier
+    else
+      core.cleanup_mismatched_pump_gauges_at(final_e.surface, final_e.position, nil)
+      update_cursor_fluid_from_entity(player, final_e, info.tier, locked_fluid)
+    end
+  end
+  local surf = (final_e and final_e.valid and final_e.surface) or (entity.valid and entity.surface)
+
+  if player and player.valid then
+    if storage.cursors[player.index] then
+      storage.cursors[player.index].mirrored = false
+    end
+    local now_cinfo = get_cursor_info(player)
+    if now_cinfo and not now_cinfo.is_auto then
+      core.restore_cursor_to_user_item(player, now_cinfo)
+    elseif (not now_cinfo) and build_cursor and (not build_cursor.is_auto) then
+      core.restore_cursor_to_user_item(player, build_cursor)
+    end
+  end
+  if surf and surf.valid then
+    local ch_pos = ((not drag_handled) and (not fluid_propagated) and (not evicted) and final_e and final_e.valid) and final_e.position or nil
+    guides.refresh_on_surface(surf, nil, ch_pos)
+  end
+end)
+
+local function handle_non_player_built(event)
+  local entity = event.entity
+  if not (entity and entity.valid) then return end
+  local ename = core.effective_name(entity)
+  if shared.FLOW_CONTROL_AUTO_TO_REAL[ename] then
+    local final_ent = core.replace_flow_control_auto(entity, nil)
+    if final_ent and final_ent.valid then
+      guides.refresh_on_surface(final_ent.surface, nil, final_ent.position)
+    end
+    return
+  end
+  local info = shared.parse_entity_name(ename)
+  if info and info.is_auto then
+    local res, _, fluid_propagated = core.apply_on_built(entity, nil, { tier = info.tier, kind = info.kind, is_auto = true, user_item = shared.user_item_name(info.tier, info.kind) }, nil, nil)
+    if res and res.valid then
+      local ch_pos = (not fluid_propagated) and res.position or nil
+      guides.refresh_on_surface(res.surface, nil, ch_pos)
+    end
+    return
+  end
+  if info and not info.is_auto and not info.is_preview then
+    if entity.type ~= "entity-ghost" then
+      core.cleanup_mismatched_pump_gauges_at(entity.surface, entity.position, nil)
+    end
+    local final_ent = entity
+    if entity.mirroring or info.is_bp then
+      final_ent = core.normalize_connector(entity)
+    elseif info.kind == "utu" and entity.type ~= "entity-ghost" then
+      local wmask = core.get_connector_world_mask(entity)
+      local canon = shared.canonical_for_world_mask("utu", wmask)
+      if entity.direction ~= canon.dir or (info.mask or 0) ~= canon.local_mask then
+        final_ent = core.replace_connector(entity, info.tier, "utu", wmask, nil)
+      end
+    end
+    if final_ent and final_ent.valid then
+      core.sync_overlays(final_ent)
+      guides.refresh_on_surface(final_ent.surface, nil, final_ent.position)
+    end
+    return
+  end
+  if shared.CV_TO_PUMP[ename] then
+    core.sync_cv_pump_gauges(entity)
+    core.sync_cv_pump_one_way_state(entity)
+    if entity.type ~= "entity-ghost" then
+      core.cleanup_mismatched_pump_gauges_at(entity.surface, entity.position, ename)
+    end
+  elseif entity.type ~= "entity-ghost" and is_pipe_related_entity(entity) then
+    core.cleanup_mismatched_pump_gauges_at(entity.surface, entity.position, nil)
+  end
+  if shared.PUMP_NAMES[ename] or shared.CV_TO_PUMP[ename] or ename == shared.VALVE_NAME then
+    core.sync_overlays(entity)
+  end
+  if is_pipe_related_entity(entity) then
+    guides.refresh_on_surface(entity.surface)
+  end
+end
+
+script.on_event(defines.events.on_robot_built_entity, handle_non_player_built)
+script.on_event(defines.events.script_raised_built, handle_non_player_built)
+script.on_event(defines.events.script_raised_revive, handle_non_player_built)
+script.on_event(defines.events.on_entity_cloned, function(event)
+  local dst = event.destination
+  if dst and dst.valid then
+    core.sync_overlays(dst)
+  end
+end)
+if defines.events.on_space_platform_built_entity then
+  script.on_event(defines.events.on_space_platform_built_entity, handle_non_player_built)
+end
+
+script.on_event(defines.events.on_player_pipette, function(event)
+  local player = game.get_player(event.player_index)
+  if not (player and player.valid) then return end
+  local held = guides.get_held_connector(player)
+  if held then
+    update_cursor_fluid_from_entity(player, player.selected, held.tier)
+    core.reset_recent_to_entity(player, player.selected)
+  end
+  guides.refresh_for_player(player)
+end)
+
+script.on_event(defines.events.on_entity_settings_pasted, function(event)
+  local player = game.get_player(event.player_index)
+  core.handle_settings_paste(event.source, event.destination, player)
+  if event.destination and event.destination.valid then
+    guides.refresh_on_surface(event.destination.surface)
+  elseif player and player.valid then
+    guides.refresh_for_player(player)
+  end
+end)
+
+script.on_event(defines.events.on_player_cursor_stack_changed, function(event)
+  local player = game.get_player(event.player_index)
+  if not (player and player.valid) then return end
+
+  if storage.cursors[player.index] then
+    storage.cursors[player.index].mirrored = false
+  end
+
+  -- Ensure a hidden `*-cursor` item never sits in main inventory
+  local inv = player.get_main_inventory()
+  if inv and inv.valid then
+    for i = 1, #inv do
+      local st = inv[i]
+      if st and st.valid_for_read then
+        local pi = shared.parse_item_name(st.name)
+        if pi and not pi.is_auto then
+          st.clear()
+        end
+      end
+    end
+  end
+
+  -- Upgrade any blueprint in cursor to use `-bp` proxies for chiral GTUs so H/V flip works natively
+  local cs = player.cursor_stack
+  if cs and cs.valid and cs.valid_for_read then
+    if cs.is_blueprint and cs.is_blueprint_setup() then
+      core.convert_blueprint_chiral_gtus(cs)
+    elseif cs.is_blueprint_book then
+      local b_inv = cs.get_inventory(defines.inventory.item_main)
+      if b_inv and b_inv.valid and cs.active_index and cs.active_index >= 1 and cs.active_index <= #b_inv then
+        local active = b_inv[cs.active_index]
+        if active and active.valid and active.valid_for_read and active.is_blueprint then
+          core.convert_blueprint_chiral_gtus(active)
+        end
+      end
+    end
+  end
+  local rec = player.cursor_record
+  if rec and rec.valid and rec.valid_for_write then
+    core.convert_blueprint_chiral_gtus(rec)
+  end
+
+  local held = guides.get_held_connector(player)
+  storage.cursor_fluid = storage.cursor_fluid or {}
+  storage.cursor_tier = storage.cursor_tier or {}
+  if (not held) or (storage.cursor_tier[player.index] and storage.cursor_tier[player.index] ~= held.tier) then
+    storage.cursor_fluid[player.index] = nil
+  end
+  storage.cursor_tier[player.index] = held and held.tier or nil
+  drag.clear(player.index)
+
+  guides.refresh_for_player(player)
+end)
+
+script.on_event(defines.events.on_player_setup_blueprint, function(event)
+  local player = game.get_player(event.player_index)
+  local bp = event.record or event.stack
+  if (not (bp and bp.valid)) and player and player.valid then
+    local bts = player.blueprint_to_setup
+    if bts and bts.valid and bts.valid_for_read and bts.is_blueprint then
+      bp = bts
+    elseif player.cursor_stack and player.cursor_stack.valid and player.cursor_stack.valid_for_read and player.cursor_stack.is_blueprint then
+      bp = player.cursor_stack
+    end
+  end
+  core.convert_blueprint_chiral_gtus(bp)
+end)
+
+script.on_event(defines.events.on_player_configured_blueprint, function(event)
+  local player = game.get_player(event.player_index)
+  if not (player and player.valid) then return end
+  local cs = player.cursor_stack
+  if cs and cs.valid and cs.valid_for_read and cs.is_blueprint then
+    core.convert_blueprint_chiral_gtus(cs)
+  end
+  local rec = player.cursor_record
+  if rec and rec.valid and rec.valid_for_write then
+    core.convert_blueprint_chiral_gtus(rec)
+  end
+end)
+
+script.on_event(defines.events.on_player_rotated_entity, function(event)
+  local entity = event.entity
+  if entity and entity.valid then
+    if shared.CV_TO_PUMP[core.effective_name(entity)] then
+      core.sync_cv_pump_gauges(entity)
+    end
+    core.sync_overlays(entity)
+  end
+  if is_pipe_related_entity(entity) then
+    guides.refresh_on_surface(entity.surface)
+  end
+end)
+
+script.on_event(defines.events.on_player_flipped_entity, function(event)
+  local entity = event.entity
+  if not (entity and entity.valid) then return end
+  local info = shared.parse_entity_name(core.effective_name(entity))
+  if info and not info.is_auto and not info.is_preview then
+    local norm = core.normalize_connector(entity)
+    if norm and norm.valid then
+      core.sync_overlays(norm)
+      local player = event.player_index and game.get_player(event.player_index)
+      if player and player.valid then
+        player.selected = norm
+      end
+      guides.refresh_on_surface(norm.surface)
+      return
+    end
+  end
+  if shared.CV_TO_PUMP[core.effective_name(entity)] then
+    core.sync_cv_pump_gauges(entity)
+  end
+  core.sync_overlays(entity)
+  if is_pipe_related_entity(entity) then
+    guides.refresh_on_surface(entity.surface)
+  end
+end)
+
+local function handle_entity_removed(event)
+  local entity = event.entity
+  local ch_pos = nil
+  if entity and entity.valid then
+    core.clear_overlays(entity.unit_number)
+    if entity.surface and entity.surface.valid then
+      core.remove_recent_placed(entity.surface.index, entity.position)
+    end
+    local info = shared.parse_entity_name(core.effective_name(entity))
+    if info and not info.is_auto and not info.is_preview then
+      ch_pos = entity.position
+    end
+  end
+  if is_pipe_related_entity(entity) then
+    guides.refresh_on_surface(entity.surface, entity, ch_pos)
+  end
+end
+
+script.on_event(defines.events.on_player_mined_entity, handle_entity_removed)
+script.on_event(defines.events.on_robot_mined_entity, handle_entity_removed)
+script.on_event(defines.events.on_entity_died, handle_entity_removed)
+script.on_event(defines.events.script_raised_destroy, handle_entity_removed)
+
+local function handle_upgrade_state_changed(event)
+  local entity = event.entity
+  if not (entity and entity.valid) then return end
+  local info = shared.parse_entity_name(core.effective_name(entity))
+  if info and not info.is_auto and not info.is_preview then
+    core.sync_overlays(entity)
+    if entity.surface and entity.surface.valid then
+      guides.refresh_on_surface(entity.surface, nil, entity.position)
+    end
+  end
+end
+
+script.on_event(defines.events.on_marked_for_upgrade, handle_upgrade_state_changed)
+script.on_event(defines.events.on_cancelled_upgrade, handle_upgrade_state_changed)
+
+script.on_event(defines.events.on_player_flushed_fluid, function(event)
+  if event.entity and event.entity.valid and event.entity.surface and event.entity.surface.valid then
+    guides.refresh_on_surface(event.entity.surface)
+  else
+    local player = event.player_index and game.get_player(event.player_index)
+    if player and player.valid then
+      guides.refresh_for_player(player)
+    end
+  end
+end)
+
+script.on_event(defines.events.on_player_changed_surface, function(event)
+  local player = event.player_index and game.get_player(event.player_index)
+  if player and player.valid then
+    drag.clear(player.index)
+    guides.refresh_for_player(player)
+  end
+end)
+
+script.on_event(defines.events.on_player_controller_changed, function(event)
+  local player = event.player_index and game.get_player(event.player_index)
+  if player and player.valid then
+    drag.clear(player.index)
+    guides.refresh_for_player(player)
+  end
+end)
+
+script.on_event(defines.events.on_player_left_game, function(event)
+  guides.clear(event.player_index)
+  drag.clear(event.player_index)
+  if storage.pre_build then storage.pre_build[event.player_index] = nil end
+  if storage.replaced_fc then storage.replaced_fc[event.player_index] = nil end
+  if storage.cursor_fluid then storage.cursor_fluid[event.player_index] = nil end
+  if storage.cursor_tier then storage.cursor_tier[event.player_index] = nil end
+end)
+
+script.on_event(defines.events.on_player_removed, function(event)
+  guides.clear(event.player_index)
+  drag.clear(event.player_index)
+  if storage.pre_build then storage.pre_build[event.player_index] = nil end
+  if storage.replaced then storage.replaced[event.player_index] = nil end
+  if storage.replaced_fc then storage.replaced_fc[event.player_index] = nil end
+  if storage.cursors then storage.cursors[event.player_index] = nil end
+  if storage.recent_placed then storage.recent_placed[event.player_index] = nil end
+  if storage.cursor_fluid then storage.cursor_fluid[event.player_index] = nil end
+  if storage.cursor_tier then storage.cursor_tier[event.player_index] = nil end
+end)
+
+script.on_nth_tick(30, function(event)
+  if not storage.guides then return end
+  local full_poll = ((event.tick % 120) == 0)
+  for pid, g in pairs(storage.guides) do
+    local anchor = g.anchor
+    if anchor then
+      local p = game.get_player(pid)
+      if not (p and p.valid) then
+        guides.clear(pid)
+      elseif p.connected then
+        local dx = p.position.x - anchor.x
+        local dy = p.position.y - anchor.y
+        if p.surface.index ~= anchor.surface_index or (dx * dx + dy * dy) > 64 or full_poll then
+          guides.refresh_for_player(p)
+        end
+      end
+    end
+  end
+end)
+
+if prototypes.custom_input["configurable-valves-switch"] then
+  script.on_event("configurable-valves-switch", function(event)
+    local player = game.get_player(event.player_index)
+    if not (player and player.valid) then return end
+    local target = player.selected
+    if not (target and target.valid) then return end
+    local ename = core.effective_name(target)
+    if shared.PUMP_NAMES[ename] then
+      local new_e, changed = core.toggle_pump_cv_mode(target, player)
+      if changed and new_e and new_e.valid then
+        guides.refresh_on_surface(new_e.surface)
+      end
+    end
+  end)
+end
+
+-- =========================================================================
+-- Commands & Remote Interface (Verification + Debug Kit)
+-- =========================================================================
+
+commands.add_command("cfh-test", "Run Compact Fluid Handling headless self-tests", function(cmd)
+  local ok = verify.run_all()
+  local player = cmd.player_index and game.get_player(cmd.player_index)
+  local msg = "[CFH-VERIFY] all_ok=" .. tostring(ok)
+  if player and player.valid then
+    player.print(msg)
+  else
+    log(msg)
+  end
+end)
+
+commands.add_command("cfh-kit", "Give test kit of Compact Fluid Handling items", function(cmd)
+  local player = cmd.player_index and game.get_player(cmd.player_index)
+  if not (player and player.valid) then return end
+  for _, t in ipairs(shared.TIERS) do
+    player.insert({ name = shared.user_item_name(t.id, "gtu"), count = 50 })
+    player.insert({ name = shared.user_item_name(t.id, "utu"), count = 50 })
+  end
+  player.insert({ name = shared.VALVE_NAME, count = 20 })
+  player.insert({ name = "cfh-ug-small-pump-1", count = 20 })
+  if shared.IS_NULLIUS then
+    player.insert({ name = "cfh-ug-small-pump-2", count = 20 })
+  end
+  player.insert({ name = "pipe", count = 100 })
+  player.insert({ name = "pipe-to-ground", count = 50 })
+  if prototypes.item["chemical-plant"] then
+    player.insert({ name = "chemical-plant", count = 10 })
+  end
+end)
+
+remote.add_interface("compact-fluid-handling", {
+  run_tests = function()
+    return verify.run_all()
+  end,
+})
