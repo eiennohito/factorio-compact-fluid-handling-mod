@@ -25,20 +25,45 @@ local function dir_along_delta(dx, dy)
   return nil, nil, 0
 end
 
+local function get_cursor_ghost_name(player)
+  local cg = player.cursor_ghost
+  if not cg then return nil end
+  local raw = (type(cg) == "string") and cg or cg.name
+  return (type(raw) == "string") and raw or (raw and raw.name) or nil
+end
+
 local function refund_item_to_player(player, item_name, count)
   if not (player and player.valid and item_name and count and count > 0) then return end
   if core.player_has_free_build(player) then return end
 
   local rem = count
   local cs = player.cursor_stack
-  if cs and cs.valid and cs.valid_for_read and cs.name == item_name then
+  if cs and cs.valid then
     local proto = prototypes.item[item_name]
     local max_st = proto and proto.stack_size or 50
-    local space = max_st - cs.count
-    if space > 0 then
-      local add = math.min(rem, space)
-      cs.count = cs.count + add
-      rem = rem - add
+    if cs.valid_for_read and cs.name == item_name then
+      local space = max_st - cs.count
+      if space > 0 then
+        local add = math.min(rem, space)
+        cs.count = cs.count + add
+        rem = rem - add
+      end
+    elseif (not cs.valid_for_read) then
+      local cg_name = get_cursor_ghost_name(player)
+      if (not player.cursor_ghost) or (cg_name == item_name) then
+        local add = math.min(rem, max_st)
+        storage.cursor_item_key = storage.cursor_item_key or {}
+        if cg_name == item_name then
+          storage.cursor_item_key[player.index] = false
+          player.cursor_ghost = nil
+        end
+        storage.cursor_item_key[player.index] = "s:" .. item_name
+        if cs.set_stack({ name = item_name, count = add }) then
+          rem = rem - add
+        else
+          storage.cursor_item_key[player.index] = false
+        end
+      end
     end
   end
   if rem > 0 then
@@ -245,6 +270,33 @@ function M.clear(player_index)
   storage.drag[player_index] = nil
 end
 
+function M.preserve_on_noop_replace(player_index, new_entity, info, is_gh)
+  local drag = storage.drag and player_index and storage.drag[player_index] or nil
+  if not drag then return false end
+  if not (new_entity and new_entity.valid and info and info.kind == "utu") then
+    return false
+  end
+  local surface = new_entity.surface
+  local now = game and game.tick or 0
+  if not (surface and surface.valid
+    and drag.surface_index == surface.index
+    and drag.tier == info.tier
+    and drag.is_ghost == is_gh
+    and (now - (drag.last_tick or 0)) <= DRAG_TIMEOUT_TICKS) then
+    return false
+  end
+
+  local nx = new_entity.position.x
+  local ny = new_entity.position.y
+  if math.abs(nx - drag.anchor_pos.x) < 0.25 and math.abs(ny - drag.anchor_pos.y) < 0.25 then
+    drag.anchor_entity = new_entity
+  elseif drag.trail_pos and math.abs(nx - drag.trail_pos.x) < 0.25 and math.abs(ny - drag.trail_pos.y) < 0.25 then
+    drag.trail_entity = new_entity
+  end
+  drag.last_tick = now
+  return true
+end
+
 function M.start_session(player, entity, info, cursor_dir, locked_fluid)
   if not (player and player.valid and player.index and entity and entity.valid and info and info.kind == "utu") then
     return
@@ -286,8 +338,7 @@ function M.handle_drag_build(entity, player, info, build_dir)
     and drag.surface_index == surface.index
     and drag.tier == info.tier
     and drag.is_ghost == is_gh
-    and (now - (drag.last_tick or 0)) <= DRAG_TIMEOUT_TICKS
-    and drag.anchor_entity and drag.anchor_entity.valid) then
+    and (now - (drag.last_tick or 0)) <= DRAG_TIMEOUT_TICKS) then
     M.clear(player.index)
     return false
   end
@@ -300,6 +351,22 @@ function M.handle_drag_build(entity, player, info, build_dir)
   local cur_pos = { x = px, y = py }
   local ax = drag.anchor_pos.x
   local ay = drag.anchor_pos.y
+
+  if drag.parallel_bus then
+    local on_bus_axis = (drag.axis == "x" and math.abs(py - ay) < 0.25)
+      or (drag.axis == "y" and math.abs(px - ax) < 0.25)
+    if on_bus_axis then
+      drag.last_tick = now
+      return false, nil, nil, true
+    end
+    M.clear(player.index)
+    return false
+  end
+
+  if not (drag.anchor_entity and drag.anchor_entity.valid) then
+    M.clear(player.index)
+    return false
+  end
 
   if not drag.axis then
     local move_dir, move_axis = dir_along_delta(px - ax, py - ay)
@@ -318,8 +385,10 @@ function M.handle_drag_build(entity, player, info, build_dir)
         local pt = core.scan_autoconnect_target(surface, cur_pos, pdir, reach, nil, self_cat, rset, pfluid)
         if pt then
           -- Parallel bus drag: anchor connected perpendicularly and current tile also connects perpendicularly
-          M.clear(player.index)
-          return false
+          drag.axis = move_axis
+          drag.parallel_bus = true
+          drag.last_tick = now
+          return false, nil, nil, true
         end
       end
     end

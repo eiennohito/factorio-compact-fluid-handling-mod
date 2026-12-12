@@ -2766,18 +2766,18 @@ function M.run_all()
         })
       end
       local auto_info = shared.parse_entity_name(utu_auto_name)
+      local suppress_drag_restart = false
       if is_moving then
-        local handled, d_ent, _ = drag.handle_drag_build(auto_ent, player, auto_info, cursor_dir)
+        local handled, d_ent, _, sup = drag.handle_drag_build(auto_ent, player, auto_info, cursor_dir)
+        suppress_drag_restart = (sup == true)
         if handled then
           return d_ent
         end
       end
       local final_e, lfluid = core.apply_on_built(auto_ent, player, { tier = t1_id, kind = "utu", is_auto = true, user_item = utu_item }, nil, nil, nil)
       if final_e and final_e.valid then
-        if not is_moving then
+        if not suppress_drag_restart then
           drag.start_session(player, final_e, auto_info, cursor_dir, lfluid)
-        else
-          drag.clear(player.index)
         end
       else
         drag.clear(player.index)
@@ -2787,6 +2787,7 @@ function M.run_all()
 
     -- 1. Straight max-reach line drag: x = 0.5 .. (2 * utu_reach + 5.5) along y = 480.5 with D.east
     inv.clear()
+    player.cursor_stack.clear()
     inv.insert({ name = utu_item, count = 40 })
     drag.clear(player.index)
     local line1_end = 2 * utu_reach + 5
@@ -2800,7 +2801,7 @@ function M.run_all()
     local e1 = core.find_connector_at(surface, { utu_reach + 0.5, 480.5 })
     local e2 = core.find_connector_at(surface, { 2 * utu_reach + 0.5, 480.5 })
     local e3 = core.find_connector_at(surface, { line1_end + 0.5, 480.5 })
-    local l_inv = inv.get_item_count(utu_item)
+    local l_inv = core.count_player_item(player, utu_item)
     local mid_strays = 0
     for x = 1, line1_end - 1 do
       if x ~= utu_reach and x ~= 2 * utu_reach and core.find_connector_at(surface, { x + 0.5, 480.5 }) then
@@ -2819,6 +2820,7 @@ function M.run_all()
 
     -- 2. Obstacle hop: wall/pipe occupying x = utu_reach on y = 505.5
     inv.clear()
+    player.cursor_stack.clear()
     inv.insert({ name = utu_item, count = 20 })
     drag.clear(player.index)
     local obs = prototypes.entity["stone-wall"] and "stone-wall" or "pipe"
@@ -2833,7 +2835,7 @@ function M.run_all()
     local h0 = core.find_connector_at(surface, { 0.5, 505.5 })
     local hm = core.find_connector_at(surface, { utu_reach - 0.5, 505.5 })
     local he = core.find_connector_at(surface, { utu_reach + 4.5, 505.5 })
-    local h_inv = inv.get_item_count(utu_item)
+    local h_inv = core.count_player_item(player, utu_item)
     local hop_ok = h0 and hm and he
       and (core.get_connector_world_mask(h0) == 2)
       and (core.get_connector_world_mask(hm) == 10)
@@ -2843,6 +2845,7 @@ function M.run_all()
 
     -- 3. Perpendicular pass-under: N-S UTU at (utu_reach + 3.5, 530.5), drag E-W across x = 0..utu_reach+7
     inv.clear()
+    player.cursor_stack.clear()
     inv.insert({ name = utu_item, count = 20 })
     drag.clear(player.index)
     local perp = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 5), position = { utu_reach + 3.5, 530.5 }, direction = D.north, force = "player" })
@@ -2862,7 +2865,7 @@ function M.run_all()
         pass_strays = pass_strays + 1
       end
     end
-    local p_inv = inv.get_item_count(utu_item)
+    local p_inv = core.count_player_item(player, utu_item)
     local pass_ok = perp and perp.valid and (core.get_connector_world_mask(perp) == 5)
       and pu0 and pu_mid and pu1
       and (core.get_connector_world_mask(pu0) == 2)
@@ -2876,6 +2879,7 @@ function M.run_all()
 
     -- 4. Automatic parallel bus detection: 4 parallel N-S ports at y=551.5, drag E across y=555.5 keeps all 4 perpendicular without R gating
     inv.clear()
+    player.cursor_stack.clear()
     inv.insert({ name = utu_item, count = 20 })
     drag.clear(player.index)
     for x = 0, 3 do
@@ -2887,9 +2891,12 @@ function M.run_all()
     end
     drag.clear(player.index)
     local bus_cnt = 0
+    local bus_masks = {}
     for x = 0, 3 do
       local bu = core.find_connector_at(surface, { x + 0.5, 555.5 })
-      if bu and bu.valid and shared.has_bit(core.get_connector_world_mask(bu), 1) then
+      local wm = (bu and bu.valid) and core.get_connector_world_mask(bu) or -1
+      bus_masks[#bus_masks + 1] = tostring(wm)
+      if bu and bu.valid and shared.has_bit(wm, 1) then
         bus_cnt = bus_cnt + 1
       end
     end
@@ -2897,6 +2904,7 @@ function M.run_all()
 
     -- 5. 90-degree corner turn: drag E (0..4, y=580.5) then S (4, y=581.5..584.5)
     inv.clear()
+    player.cursor_stack.clear()
     inv.insert({ name = utu_item, count = 20 })
     drag.clear(player.index)
     sim_drag_step({ 0.5, 580.5 }, D.east, false, false)
@@ -2910,7 +2918,7 @@ function M.run_all()
     local c_start = core.find_connector_at(surface, { 0.5, 580.5 })
     local c_turn  = core.find_connector_at(surface, { 4.5, 580.5 })
     local c_end   = core.find_connector_at(surface, { 4.5, 584.5 })
-    local c_inv = inv.get_item_count(utu_item)
+    local c_inv = core.count_player_item(player, utu_item)
     local corner_ok = c_start and c_turn and c_end
       and (core.get_connector_world_mask(c_start) == 2)
       and (core.get_connector_world_mask(c_turn) == 12)
@@ -2920,6 +2928,7 @@ function M.run_all()
 
     -- 6. Shift+LMB ghost drag across utu_reach + 4 tiles -> 0 items consumed, ghosts at 0, utu_reach, utu_reach + 4
     inv.clear()
+    player.cursor_stack.clear()
     inv.insert({ name = utu_item, count = 10 })
     drag.clear(player.index)
     sim_drag_step({ 0.5, 608.5 }, D.east, false, true)
@@ -2936,7 +2945,7 @@ function M.run_all()
         g_stray = g_stray + 1
       end
     end
-    local g_inv = inv.get_item_count(utu_item)
+    local g_inv = core.count_player_item(player, utu_item)
     local ghost_drag_ok = g0 and g1 and g2
       and core.is_ghost(g0) and core.is_ghost(g1) and core.is_ghost(g2)
       and (core.get_connector_world_mask(g0) == 2)
@@ -2945,9 +2954,222 @@ function M.run_all()
       and (g_stray == 0)
       and (g_inv == 10)
 
-    local ok = line1_ok and hop_ok and pass_ok and bus_ok and corner_ok and ghost_drag_ok
+    -- 7. Drag starting with created_by_moving=true (e.g. after dragging off an obstacle) -> starts session and chains cleanly
+    inv.clear()
+    player.cursor_stack.clear()
+    inv.insert({ name = utu_item, count = 20 })
+    drag.clear(player.index)
+    local ms_end = utu_reach + 3
+    for x = 0, ms_end do
+      sim_drag_step({ x + 0.5, 750.5 }, D.east, true, false)
+    end
+    drag.clear(player.index)
+    local ms0 = core.find_connector_at(surface, { 0.5, 750.5 })
+    local ms1 = core.find_connector_at(surface, { utu_reach + 0.5, 750.5 })
+    local ms2 = core.find_connector_at(surface, { ms_end + 0.5, 750.5 })
+    local ms_strays = 0
+    for x = 1, ms_end - 1 do
+      if x ~= utu_reach and core.find_connector_at(surface, { x + 0.5, 750.5 }) then
+        ms_strays = ms_strays + 1
+      end
+    end
+    local ms_inv = core.count_player_item(player, utu_item)
+    local ms_ok = ms0 and ms1 and ms2
+      and (core.get_connector_world_mask(ms0) == 2)
+      and (core.get_connector_world_mask(ms1) == 10)
+      and (core.get_connector_world_mask(ms2) == 8)
+      and (ms_strays == 0)
+      and (ms_inv == 17)
+
+    -- 8. Small cursor stack (3 items across utu_reach + 1 tiles): refunds restore empty cursor_stack directly
+    inv.clear()
+    drag.clear(player.index)
+    local cs = player.cursor_stack
+    cs.set_stack({ name = utu_item, count = 3 })
+    local ss_end = utu_reach + 1
+    local ss_cursor_kept = true
+    for x = 0, ss_end do
+      if not (cs and cs.valid and cs.valid_for_read and cs.name == utu_item and cs.count >= 1) then
+        ss_cursor_kept = false
+        break
+      end
+      if cs.count > 1 then
+        cs.count = cs.count - 1
+      else
+        cs.clear()
+      end
+      local auto_ent = surface.create_entity({ name = utu_auto_name, position = { x + 0.5, 780.5 }, direction = D.east, force = "player" })
+      local auto_info = shared.parse_entity_name(utu_auto_name)
+      local handled, _, _, sup = false, nil, nil, false
+      if x > 0 then
+        handled, _, _, sup = drag.handle_drag_build(auto_ent, player, auto_info, D.east)
+      end
+      if not handled then
+        local final_e, lfluid = core.apply_on_built(auto_ent, player, { tier = t1_id, kind = "utu", is_auto = true, user_item = utu_item }, nil, nil, nil)
+        if final_e and final_e.valid and not sup then
+          drag.start_session(player, final_e, auto_info, D.east, lfluid)
+        end
+      end
+    end
+    local ss0 = core.find_connector_at(surface, { 0.5, 780.5 })
+    local ss1 = core.find_connector_at(surface, { utu_reach + 0.5, 780.5 })
+    local ss2 = core.find_connector_at(surface, { ss_end + 0.5, 780.5 })
+    local ss_strays = 0
+    for x = 1, ss_end - 1 do
+      if x ~= utu_reach and core.find_connector_at(surface, { x + 0.5, 780.5 }) then
+        ss_strays = ss_strays + 1
+      end
+    end
+    local small_stack_ok = ss_cursor_kept and ss0 and ss1 and ss2
+      and (core.get_connector_world_mask(ss0) == 2)
+      and (core.get_connector_world_mask(ss1) == 10)
+      and (core.get_connector_world_mask(ss2) == 8)
+      and (ss_strays == 0)
+      and (not cs.valid_for_read)
+      and (inv.get_item_count(utu_item) == 0)
+    cs.clear()
+    drag.clear(player.index)
+
+    -- 9. Tile-edge find_connector_at isolation (positive & negative coords)
+    local te_pos = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 0), position = { 0.5, 810.5 }, direction = D.north, force = "player" })
+    local te_neg = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 0), position = { -1.5, 810.5 }, direction = D.north, force = "player" })
+    local edge_ok = te_pos and te_neg
+      and (core.find_connector_at(surface, { 1.05, 810.5 }) == nil)
+      and (core.find_connector_at(surface, { 1.01, 810.5 }) == nil)
+      and (core.find_connector_at(surface, { -0.05, 810.5 }) == nil)
+      and (core.find_connector_at(surface, { -2.05, 810.5 }) == nil)
+      and (core.find_connector_at(surface, { 0.05, 810.5 }) == te_pos)
+      and (core.find_connector_at(surface, { 0.95, 810.5 }) == te_pos)
+      and (core.find_connector_at(surface, { -1.05, 810.5 }) == te_neg)
+      and (core.find_connector_at(surface, { -1.95, 810.5 }) == te_neg)
+
+    -- 10. drag.preserve_on_noop_replace on trail/anchor fast-replace & perpendicular pass-over
+    inv.clear()
+    cs.clear()
+    player.cursor_ghost = nil
+    inv.insert({ name = utu_item, count = 20 })
+    drag.clear(player.index)
+    local pr_perp = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 5), position = { 4.5, 830.5 }, direction = D.north, force = "player" })
+    sim_drag_step({ 0.5, 830.5 }, D.east, false, false)
+    sim_drag_step({ 1.5, 830.5 }, D.east, true, false)
+    local pr_trail_old = core.find_connector_at(surface, { 1.5, 830.5 })
+    local pr_trail_wmask = pr_trail_old and core.get_connector_world_mask(pr_trail_old) or 8
+    if not core.player_has_free_build(player) then
+      core.adjust_player_item(player, utu_item, shared.item_cost("utu", pr_trail_wmask) - 1)
+    end
+    local pr_trail_auto = surface.create_entity({
+      name = utu_auto_name,
+      position = { 1.5, 830.5 },
+      direction = D.east,
+      force = "player",
+      fast_replace = true,
+      spill = false,
+      create_build_effect_smoke = false,
+    })
+    local pr_trail_new = core.apply_on_built(pr_trail_auto, player, { tier = t1_id, kind = "utu", is_auto = true, user_item = utu_item }, {
+      tier = t1_id,
+      kind = "utu",
+      dir = D.north,
+      pos = { x = 1.5, y = 830.5 },
+      wmask = pr_trail_wmask,
+      old_local_mask = 0,
+      old_cost = shared.item_cost("utu", pr_trail_wmask),
+      health_ratio = 1,
+      was_ghost = false,
+      tick = game.tick,
+    }, nil, nil)
+    local pr_keep1 = drag.preserve_on_noop_replace(player.index, pr_trail_new, shared.parse_entity_name(utu_auto_name), false)
+    if not core.player_has_free_build(player) then
+      core.adjust_player_item(player, utu_item, shared.item_cost("utu", 5) - 1)
+    end
+    local pr_perp_auto = surface.create_entity({
+      name = utu_auto_name,
+      position = { 4.5, 830.5 },
+      direction = D.east,
+      force = "player",
+      fast_replace = true,
+      spill = false,
+      create_build_effect_smoke = false,
+    })
+    local pr_perp_new = core.apply_on_built(pr_perp_auto, player, { tier = t1_id, kind = "utu", is_auto = true, user_item = utu_item }, {
+      tier = t1_id,
+      kind = "utu",
+      dir = D.north,
+      pos = { x = 4.5, y = 830.5 },
+      wmask = 5,
+      old_local_mask = 5,
+      old_cost = 1,
+      health_ratio = 1,
+      was_ghost = false,
+      tick = game.tick,
+    }, nil, nil)
+    local pr_keep2 = drag.preserve_on_noop_replace(player.index, pr_perp_new, shared.parse_entity_name(utu_auto_name), false)
+    sim_drag_step({ 6.5, 830.5 }, D.east, true, false)
+    drag.clear(player.index)
+    local pr0 = core.find_connector_at(surface, { 0.5, 830.5 })
+    local pr_mid = core.find_connector_at(surface, { 1.5, 830.5 })
+    local pr_end = core.find_connector_at(surface, { 6.5, 830.5 })
+    local preserve_ok = pr_keep1 and pr_keep2 and pr_perp_new and pr_perp_new.valid
+      and pr0 and (pr_mid == nil) and pr_end
+      and (core.get_connector_world_mask(pr0) == 2)
+      and (core.get_connector_world_mask(pr_end) == 8)
+      and (core.get_connector_world_mask(pr_perp_new) == 5)
+
+    -- 11. Auto-ghost cursor fallback refund: cursor_ghost set when stack empties, refund restores cursor_stack
+    inv.clear()
+    cs.clear()
+    player.cursor_ghost = nil
+    drag.clear(player.index)
+    cs.set_stack({ name = utu_item, count = 3 })
+    local ag_end = utu_reach + 1
+    local ag_cursor_kept = true
+    for x = 0, ag_end do
+      if not (cs and cs.valid and cs.valid_for_read and cs.name == utu_item and cs.count >= 1) then
+        ag_cursor_kept = false
+        break
+      end
+      if cs.count > 1 then
+        cs.count = cs.count - 1
+      else
+        cs.clear()
+        player.cursor_ghost = utu_item
+      end
+      local auto_ent = surface.create_entity({ name = utu_auto_name, position = { x + 0.5, 850.5 }, direction = D.east, force = "player" })
+      local auto_info = shared.parse_entity_name(utu_auto_name)
+      local handled, _, _, sup = false, nil, nil, false
+      if x > 0 then
+        handled, _, _, sup = drag.handle_drag_build(auto_ent, player, auto_info, D.east)
+      end
+      if not handled then
+        local final_e, lfluid = core.apply_on_built(auto_ent, player, { tier = t1_id, kind = "utu", is_auto = true, user_item = utu_item }, nil, nil, nil)
+        if final_e and final_e.valid and not sup then
+          drag.start_session(player, final_e, auto_info, D.east, lfluid)
+        end
+      end
+    end
+    local ag0 = core.find_connector_at(surface, { 0.5, 850.5 })
+    local ag1 = core.find_connector_at(surface, { utu_reach + 0.5, 850.5 })
+    local ag2 = core.find_connector_at(surface, { ag_end + 0.5, 850.5 })
+    local ag_strays = 0
+    for x = 1, ag_end - 1 do
+      if x ~= utu_reach and core.find_connector_at(surface, { x + 0.5, 850.5 }) then
+        ag_strays = ag_strays + 1
+      end
+    end
+    local auto_ghost_ok = ag_cursor_kept and ag0 and ag1 and ag2
+      and (core.get_connector_world_mask(ag0) == 2)
+      and (core.get_connector_world_mask(ag1) == 10)
+      and (core.get_connector_world_mask(ag2) == 8)
+      and (ag_strays == 0)
+      and (not cs.valid_for_read)
+      and (inv.get_item_count(utu_item) == 0)
+    cs.clear()
+    player.cursor_ghost = nil
+    drag.clear(player.index)
+
+    local ok = line1_ok and hop_ok and pass_ok and bus_ok and corner_ok and ghost_drag_ok and ms_ok and small_stack_ok and edge_ok and preserve_ok and auto_ghost_ok
     check("V35", ok, string.format(
-      "line=%s(%s,%s,%s,%s,inv=%d) hop=%s(%s,%s,%s,inv=%d) pass=%s(%s,%s,%s,stray=%d,inv=%d) bus=%s(cnt=%d) corner=%s(%s,%s,%s,inv=%d) ghost=%s(%s,%s,%s,inv=%d)",
+      "line=%s(%s,%s,%s,%s,tot=%d) hop=%s(%s,%s,%s,tot=%d) pass=%s(%s,%s,%s,stray=%d,tot=%d) bus=%s(cnt=%d,m=%s) corner=%s(%s,%s,%s,tot=%d) ghost=%s(%s,%s,%s,inv=%d) mstart=%s(%s,%s,%s,stray=%d,tot=%d) sstack=%s(kept=%s,m=%s,%s,%s,stray=%d,cs=%d,inv=%d) edge=%s preserve=%s aghost=%s(kept=%s,m=%s,%s,%s,stray=%d)",
       tostring(line1_ok),
       tostring(e0 and core.get_connector_world_mask(e0)),
       tostring(e1 and core.get_connector_world_mask(e1)),
@@ -2965,7 +3187,7 @@ function M.run_all()
       tostring(pu1 and core.get_connector_world_mask(pu1)),
       pass_strays,
       p_inv,
-      tostring(bus_ok), bus_cnt,
+      tostring(bus_ok), bus_cnt, table.concat(bus_masks, "/"),
       tostring(corner_ok),
       tostring(c_start and core.get_connector_world_mask(c_start)),
       tostring(c_turn and core.get_connector_world_mask(c_turn)),
@@ -2975,7 +3197,29 @@ function M.run_all()
       tostring(g0 and core.get_connector_world_mask(g0)),
       tostring(g1 and core.get_connector_world_mask(g1)),
       tostring(g2 and core.get_connector_world_mask(g2)),
-      g_inv
+      g_inv,
+      tostring(ms_ok),
+      tostring(ms0 and core.get_connector_world_mask(ms0)),
+      tostring(ms1 and core.get_connector_world_mask(ms1)),
+      tostring(ms2 and core.get_connector_world_mask(ms2)),
+      ms_strays,
+      ms_inv,
+      tostring(small_stack_ok),
+      tostring(ss_cursor_kept),
+      tostring(ss0 and core.get_connector_world_mask(ss0)),
+      tostring(ss1 and core.get_connector_world_mask(ss1)),
+      tostring(ss2 and core.get_connector_world_mask(ss2)),
+      ss_strays,
+      (cs and cs.valid and cs.valid_for_read) and cs.count or 0,
+      inv.get_item_count(utu_item),
+      tostring(edge_ok),
+      tostring(preserve_ok),
+      tostring(auto_ghost_ok),
+      tostring(ag_cursor_kept),
+      tostring(ag0 and core.get_connector_world_mask(ag0)),
+      tostring(ag1 and core.get_connector_world_mask(ag1)),
+      tostring(ag2 and core.get_connector_world_mask(ag2)),
+      ag_strays
     ))
   end
 

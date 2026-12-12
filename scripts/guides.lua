@@ -313,6 +313,21 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
   local sidx = surface.index
   local held_cat = held.category
 
+  local drag_filter_active = false
+  local drag_axis_coord = nil
+  local drag_trail = nil
+  if drag_state and (not is_fixed_ports) and held.kind == "utu"
+    and (not drag_state.parallel_bus)
+    and drag_state.surface_index == surface.index
+    and drag_state.tier == held.tier
+    and drag_state.axis
+    and drag_state.anchor_entity and drag_state.anchor_entity.valid
+    and (not game or (game.tick - (drag_state.last_tick or 0)) <= DRAG_TIMEOUT_TICKS) then
+    drag_filter_active = true
+    drag_axis_coord = (drag_state.axis == "x") and math.floor(drag_state.anchor_pos.y) or math.floor(drag_state.anchor_pos.x)
+    drag_trail = (drag_state.trail_entity and drag_state.trail_entity.valid) and drag_state.trail_entity or nil
+  end
+
   local live_ents, ghost_ents
   if axis_filter then
     local ftx = axis_filter.tx
@@ -345,25 +360,16 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
     end
     live_ents = merge_axis_lists(hl, vl)
     ghost_ents = merge_axis_lists(hg, vg)
+  elseif drag_filter_active then
+    local drag_area = (drag_state.axis == "x")
+      and { { cx - extent, drag_axis_coord + 0.01 }, { cx + extent, drag_axis_coord + 0.99 } }
+      or { { drag_axis_coord + 0.01, cy - extent }, { drag_axis_coord + 0.99, cy + extent } }
+    live_ents, ghost_ents = core.find_ug_entities_in_area_split(surface, drag_area, held_cat)
   else
     live_ents, ghost_ents = core.find_ug_entities_in_area_split(surface, {
       { cx - extent, cy - extent },
       { cx + extent, cy + extent },
     }, held_cat)
-  end
-
-  local drag_filter_active = false
-  local drag_axis_coord = nil
-  local drag_trail = nil
-  if drag_state and (not is_fixed_ports) and held.kind == "utu"
-    and drag_state.surface_index == surface.index
-    and drag_state.tier == held.tier
-    and drag_state.axis
-    and drag_state.anchor_entity and drag_state.anchor_entity.valid
-    and (not game or (game.tick - (drag_state.last_tick or 0)) <= DRAG_TIMEOUT_TICKS) then
-    drag_filter_active = true
-    drag_axis_coord = (drag_state.axis == "x") and math.floor(drag_state.anchor_pos.y) or math.floor(drag_state.anchor_pos.x)
-    drag_trail = (drag_state.trail_entity and drag_state.trail_entity.valid) and drag_state.trail_entity or nil
   end
 
   local fluid_cache = { by_uid = {}, by_seg = {} }
@@ -986,6 +992,7 @@ end
 
 local function drag_cache_key(drag_state, held, surface_index)
   if not (drag_state and held and held.kind == "utu"
+    and (not drag_state.parallel_bus)
     and (not held.is_flow_control) and (held.parsed == nil or held.parsed.is_auto ~= false)
     and drag_state.surface_index == surface_index
     and drag_state.tier == held.tier

@@ -225,7 +225,9 @@ function M.find_connector_at(surface, pos)
   local py = pos.y or pos[2]
   if not (px and py) then return nil end
   ensure_proto_cache()
-  local area = { { px - 0.35, py - 0.35 }, { px + 0.35, py + 0.35 } }
+  local tx = math.floor(px) + 0.5
+  local ty = math.floor(py) + 0.5
+  local area = { { tx - 0.2, ty - 0.2 }, { tx + 0.2, ty + 0.2 } }
   if #ALL_CFH_CONNECTOR_NAMES > 0 then
     local e, info = match_cfh_connector(surface.find_entities_filtered({ area = area, name = ALL_CFH_CONNECTOR_NAMES }))
     if e then return e, info end

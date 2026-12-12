@@ -46,12 +46,14 @@ local function init_storage()
   storage.guides = storage.guides or {}
   storage.pre_build = storage.pre_build or {}
   storage.drag = storage.drag or {}
+  storage.drag_debug = storage.drag_debug or {}
   storage.cv_pump_was_one_way = storage.cv_pump_was_one_way or {}
   storage.cv_pump_cycle_steps = storage.cv_pump_cycle_steps or {}
   storage.recent_placed = storage.recent_placed or {}
   storage.recent_seq = storage.recent_seq or 0
   storage.cursor_fluid = storage.cursor_fluid or {}
   storage.cursor_tier = storage.cursor_tier or {}
+  storage.cursor_item_key = storage.cursor_item_key or {}
   storage.overlays = storage.overlays or {}
   storage.overlays_by_pos = storage.overlays_by_pos or {}
   storage.overlay_pos_for_uid = storage.overlay_pos_for_uid or {}
@@ -101,6 +103,27 @@ local function get_cursor_info(player)
     return shared.parse_item_name(name)
   end
   return nil
+end
+
+local function get_cursor_identity_key(player)
+  if not (player and player.valid) then return false end
+  if player.is_cursor_blueprint() then return "bp" end
+  local cs = player.cursor_stack
+  if cs and cs.valid and cs.valid_for_read then
+    if cs.is_blueprint or cs.is_blueprint_book then
+      return "bp"
+    end
+    return "s:" .. cs.name
+  end
+  local cg = player.cursor_ghost
+  if cg then
+    local raw = (type(cg) == "string") and cg or cg.name
+    local name = (type(raw) == "string") and raw or (raw and raw.name)
+    if name then
+      return "g:" .. name
+    end
+  end
+  return false
 end
 
 local function try_mutate_cursor(player, toggle_world_bit, event)
@@ -221,13 +244,19 @@ script.on_event(defines.events.on_pre_build, function(event)
   local player = game.get_player(event.player_index)
   if not (player and player.valid) then return end
 
+  storage.cursor_item_key = storage.cursor_item_key or {}
+  storage.cursor_item_key[player.index] = get_cursor_identity_key(player)
+
+  local px = event.position.x or event.position[1]
+  local py = event.position.y or event.position[2]
+
   storage.cursors[player.index] = storage.cursors[player.index] or {}
   storage.cursors[player.index].last_pos = event.position
   storage.cursors[player.index].dir = event.direction
 
   storage.pre_build = storage.pre_build or {}
   storage.pre_build[player.index] = {
-    pos = { x = event.position.x or event.position[1], y = event.position.y or event.position[2] },
+    pos = { x = px, y = py },
     dir = event.direction,
     created_by_moving = (event.created_by_moving == true),
     tick = game.tick,
@@ -246,6 +275,7 @@ script.on_event(defines.events.on_pre_build, function(event)
       tier = existing_info.tier,
       kind = existing_info.kind,
       dir = existing.direction,
+      pos = { x = existing.position.x, y = existing.position.y },
       wmask = wmask,
       old_local_mask = existing_info.is_auto and ((existing_info.kind == "gtu") and shared.DEFAULT_GTU_LOCAL_MASK or shared.DEFAULT_UTU_LOCAL_MASK) or existing_info.mask,
       old_cost = is_gh and 0 or (existing_info.is_auto and 1 or shared.item_cost(existing_info.kind, wmask)),
@@ -255,9 +285,9 @@ script.on_event(defines.events.on_pre_build, function(event)
     }
   else
     storage.replaced[player.index] = nil
-    local px = event.position.x or event.position[1]
-    local py = event.position.y or event.position[2]
-    local area = { { px - 0.35, py - 0.35 }, { px + 0.35, py + 0.35 } }
+    local tx = math.floor(px) + 0.5
+    local ty = math.floor(py) + 0.5
+    local area = { { tx - 0.2, ty - 0.2 }, { tx + 0.2, ty + 0.2 } }
     for _, ge in ipairs(surface.find_entities_filtered({ area = area, type = "entity-ghost" })) do
       if ge.valid and shared.is_flow_control_entity(ge.ghost_name) then
         storage.replaced_fc[player.index] = {
@@ -270,6 +300,10 @@ script.on_event(defines.events.on_pre_build, function(event)
       end
     end
   end
+  if storage.drag_debug and storage.drag_debug[player.index] then
+    player.print(string.format("[CFH-DRAG pre] t=%d pos=(%.2f,%.2f) moving=%s replaced=%s",
+      game.tick, px, py, tostring(event.created_by_moving == true), tostring(storage.replaced[player.index] ~= nil)))
+  end
 end)
 
 script.on_event(defines.events.on_built_entity, function(event)
@@ -278,10 +312,11 @@ script.on_event(defines.events.on_built_entity, function(event)
   local player = game.get_player(event.player_index)
   local recordable = player and player.valid and (not player.is_cursor_blueprint())
   local pb = player and storage.pre_build and storage.pre_build[player.index] or nil
-  if player and storage.pre_build then
+  local keep_pb = pb and pb.created_by_moving and pb.tick == game.tick
+  if player and storage.pre_build and not keep_pb then
     storage.pre_build[player.index] = nil
   end
-  if pb then
+  if pb and not keep_pb then
     local pbx = pb.pos and pb.pos.x
     local pby = pb.pos and pb.pos.y
     if (game.tick - (pb.tick or 0)) > 2
@@ -380,7 +415,12 @@ script.on_event(defines.events.on_built_entity, function(event)
 
   local cinfo = player and get_cursor_info(player) or nil
   local replaced = player and storage.replaced[player.index] or nil
-  if replaced and (game.tick - (replaced.tick or 0)) > 2 then
+  if replaced and (
+    (game.tick - (replaced.tick or 0)) > 2
+    or (not replaced.pos)
+    or math.abs(replaced.pos.x - entity.position.x) > 0.25
+    or math.abs(replaced.pos.y - entity.position.y) > 0.25
+  ) then
     replaced = nil
   end
   if player then
@@ -397,28 +437,52 @@ script.on_event(defines.events.on_built_entity, function(event)
   local build_dir = (pb and pb.dir) or entity.direction
   local recent_set = player and core.get_player_recent_set(player) or nil
   local preferred_fluid = (player and player.valid and storage.cursor_fluid and storage.cursor_fluid[player.index]) or nil
-  local final_e, locked_fluid, fluid_propagated
+  local final_e, locked_fluid, fluid_propagated, suppress_drag_restart
   local drag_handled = false
+
+  local ent_is_ghost = core.is_ghost(entity)
+  local is_same_tier_utu_drag_replace = (replaced ~= nil)
+    and info.kind == "utu" and info.is_auto and build_cursor and build_cursor.is_auto and recordable
+    and pb and pb.created_by_moving
+    and replaced.tier == info.tier and replaced.kind == "utu"
+    and replaced.was_ghost == ent_is_ghost
 
   if info.kind == "utu" and info.is_auto and build_cursor and build_cursor.is_auto and (not replaced) and recordable then
     if pb and pb.created_by_moving then
-      drag_handled, final_e, locked_fluid = drag.handle_drag_build(entity, player, info, build_dir)
+      drag_handled, final_e, locked_fluid, suppress_drag_restart = drag.handle_drag_build(entity, player, info, build_dir)
     end
-  elseif player then
+  elseif (not is_same_tier_utu_drag_replace) and player then
     drag.clear(player.index)
   end
 
   if not drag_handled then
     final_e, locked_fluid, fluid_propagated = core.apply_on_built(entity, player, build_cursor, replaced, recent_set, preferred_fluid)
-    if final_e and final_e.valid and info.kind == "utu" and build_cursor and build_cursor.is_auto and (not replaced) and recordable then
-      if not (pb and pb.created_by_moving) then
-        drag.start_session(player, final_e, info, build_dir, locked_fluid)
-      else
+    if is_same_tier_utu_drag_replace then
+      if not (final_e and final_e.valid and drag.preserve_on_noop_replace(player.index, final_e, info, core.is_ghost(final_e))) then
         drag.clear(player.index)
+      end
+    elseif final_e and final_e.valid and info.kind == "utu" and build_cursor and build_cursor.is_auto and (not replaced) and recordable then
+      if not suppress_drag_restart then
+        drag.start_session(player, final_e, info, build_dir, locked_fluid)
       end
     elseif player then
       drag.clear(player.index)
     end
+  end
+  if storage.drag_debug and player and player.valid and storage.drag_debug[player.index] then
+    local d = storage.drag and storage.drag[player.index]
+    local d_info = d and string.format("ax=%.1f,%.1f tr=%s dir=%s",
+      d.anchor_pos.x, d.anchor_pos.y,
+      d.trail_pos and string.format("%.1f,%.1f", d.trail_pos.x, d.trail_pos.y) or "nil",
+      tostring(d.drag_dir)) or "none"
+    player.print(string.format("[CFH-DRAG built] t=%d pos=(%.1f,%.1f) moving=%s repl=%s handled=%s drag=%s",
+      game.tick,
+      (final_e and final_e.valid and final_e.position.x) or (entity.valid and entity.position.x) or 0,
+      (final_e and final_e.valid and final_e.position.y) or (entity.valid and entity.position.y) or 0,
+      tostring(pb ~= nil and pb.created_by_moving == true),
+      tostring(replaced ~= nil),
+      tostring(drag_handled),
+      d_info))
   end
   local evicted = false
   if recordable and final_e and final_e.valid then
@@ -525,6 +589,9 @@ end
 script.on_event(defines.events.on_player_pipette, function(event)
   local player = game.get_player(event.player_index)
   if not (player and player.valid) then return end
+  storage.cursor_item_key = storage.cursor_item_key or {}
+  storage.cursor_item_key[player.index] = get_cursor_identity_key(player)
+  drag.clear(player.index)
   local held = guides.get_held_connector(player)
   if held then
     update_cursor_fluid_from_entity(player, player.selected, held.tier)
@@ -546,6 +613,14 @@ end)
 script.on_event(defines.events.on_player_cursor_stack_changed, function(event)
   local player = game.get_player(event.player_index)
   if not (player and player.valid) then return end
+
+  storage.cursor_item_key = storage.cursor_item_key or {}
+  local cur_key = get_cursor_identity_key(player)
+  local prev_key = storage.cursor_item_key[player.index]
+  if cur_key == prev_key and cur_key ~= "bp" then
+    return
+  end
+  storage.cursor_item_key[player.index] = cur_key
 
   if storage.cursors[player.index] then
     storage.cursors[player.index].mirrored = false
@@ -592,7 +667,14 @@ script.on_event(defines.events.on_player_cursor_stack_changed, function(event)
     storage.cursor_fluid[player.index] = nil
   end
   storage.cursor_tier[player.index] = held and held.tier or nil
-  drag.clear(player.index)
+  local pb_now = storage.pre_build and storage.pre_build[player.index]
+  local keep_drag_on_stack_empty = (type(prev_key) == "string") and (prev_key:sub(1, 2) == "s:")
+    and ((cur_key == false) or (cur_key == ("g:" .. prev_key:sub(3))))
+    and pb_now and pb_now.tick == game.tick and pb_now.created_by_moving == true
+    and (storage.drag and storage.drag[player.index] ~= nil)
+  if not keep_drag_on_stack_empty then
+    drag.clear(player.index)
+  end
 
   guides.refresh_for_player(player)
 end)
@@ -734,6 +816,8 @@ script.on_event(defines.events.on_player_left_game, function(event)
   if storage.replaced_fc then storage.replaced_fc[event.player_index] = nil end
   if storage.cursor_fluid then storage.cursor_fluid[event.player_index] = nil end
   if storage.cursor_tier then storage.cursor_tier[event.player_index] = nil end
+  if storage.cursor_item_key then storage.cursor_item_key[event.player_index] = nil end
+  if storage.drag_debug then storage.drag_debug[event.player_index] = nil end
 end)
 
 script.on_event(defines.events.on_player_removed, function(event)
@@ -746,6 +830,8 @@ script.on_event(defines.events.on_player_removed, function(event)
   if storage.recent_placed then storage.recent_placed[event.player_index] = nil end
   if storage.cursor_fluid then storage.cursor_fluid[event.player_index] = nil end
   if storage.cursor_tier then storage.cursor_tier[event.player_index] = nil end
+  if storage.cursor_item_key then storage.cursor_item_key[event.player_index] = nil end
+  if storage.drag_debug then storage.drag_debug[event.player_index] = nil end
 end)
 
 script.on_nth_tick(30, function(event)
@@ -816,6 +902,15 @@ commands.add_command("cfh-kit", "Give test kit of Compact Fluid Handling items",
   if prototypes.item["chemical-plant"] then
     player.insert({ name = "chemical-plant", count = 10 })
   end
+end)
+
+commands.add_command("cfh-drag-debug", "Toggle Compact Fluid Handling drag debug logging", function(cmd)
+  local player = cmd.player_index and game.get_player(cmd.player_index)
+  if not (player and player.valid) then return end
+  storage.drag_debug = storage.drag_debug or {}
+  local next_state = not (storage.drag_debug[player.index] == true)
+  storage.drag_debug[player.index] = next_state or nil
+  player.print("[CFH-DRAG] debug=" .. tostring(next_state))
 end)
 
 remote.add_interface("compact-fluid-handling", {
