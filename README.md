@@ -8,17 +8,19 @@ Compact **1×1** underground fluid connectors, an underground one-way valve, and
 
 ### What It Adds
 
-- **Ground-to-Underground Connector (GTU)**: A `1×1` manifold with **1** surface pipe connection and up to **4** underground connections (`N / E / S / W`).
-- **Underground-to-Underground Connector (UTU)**: A `1×1` pure underground junction linking up to **4** underground directions (`N / E / S / W`) with no surface connection.
+- **Surface Connector**: A `1×1` compact and modular connector with **1** surface pipe port and up to **4** configurable underground connections (`N / E / S / W`).
+- **Underground Connector**: A `1×1` compact and modular underground connector linking up to **4** configurable underground directions (`N / E / S / W`) with no surface connection.
 - **Underground One-Way Valve**: A `1×1` non-return valve whose input and output both travel underground (South → North when unrotated).
 - **Underground Small Pump**: A `1×1` powered underground-to-underground I-type pump (defaults to plain pump mode; when **Configurable Valves** is active, cycling modes covers all 4 states: plain pump → overflow → top-up → one-way).
 
 ### Tiers & Reach
 
-| Tier | Technology | GTU Reach | UTU Reach | Extras |
+| Tier | Technology | Surface Connector Reach | Underground Connector Reach | Extras |
 |---|---|---:|---:|---|
-| **T1** | Compact Fluid Handling 1 | 10 | 13 | Unlocks GTU, UTU, Underground One-Way Valve, and Underground Small Pump |
-| **T2** | Compact Fluid Handling 2 | 20 | 23 | Longer reach, higher health, and larger fluid capacity |
+| **T1** | Compact Fluid Handling 1 | 13 | 13 | Unlocks Surface Connector, Underground Connector, Underground One-Way Valve (13), and Underground Small Pump (13) |
+| **T2** | Compact Fluid Handling 2 | 25 | 25 | Longer reach, higher health, and larger fluid capacity |
+
+In **Nullius**, Surface/Underground Connectors and Underground Small Pumps 1 & 2 share unified ranges per tier: **Mk 1** (`18` tiles), **Mk 2** (`24` tiles), and **Mk 3** (`30` tiles), while the Underground One-Way Valve is omitted (Nullius's surface valve is a Tier 0 item).
 
 ### Controls & Workflow
 

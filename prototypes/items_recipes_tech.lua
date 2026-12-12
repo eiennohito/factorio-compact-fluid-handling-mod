@@ -90,6 +90,13 @@ if shared.IS_NULLIUS then
       icons = sprites.make_connector_icons(tier, "gtu"),
       localised_name = { "item-name.cfh-gtu", { "cfh-tier." .. tier.id } },
       localised_description = { "item-description.cfh-gtu", tostring(tier.gtu_distance) },
+      custom_tooltip_fields = {
+        {
+          name = { "cfh.tooltip-underground-range" },
+          value = { "cfh.tooltip-tiles", tostring(tier.gtu_distance) },
+          order = 10,
+        },
+      },
       subgroup = "pipes",
       order = tech_order .. "a",
       place_result = shared.auto_name(tier.id, "gtu"),
@@ -102,6 +109,13 @@ if shared.IS_NULLIUS then
       icons = sprites.make_connector_icons(tier, "utu"),
       localised_name = { "item-name.cfh-utu", { "cfh-tier." .. tier.id } },
       localised_description = { "item-description.cfh-utu", tostring(tier.utu_distance) },
+      custom_tooltip_fields = {
+        {
+          name = { "cfh.tooltip-underground-range" },
+          value = { "cfh.tooltip-tiles", tostring(tier.utu_distance) },
+          order = 10,
+        },
+      },
       subgroup = "pipes",
       order = tech_order .. "b",
       place_result = shared.auto_name(tier.id, "utu"),
@@ -134,16 +148,25 @@ if shared.IS_NULLIUS then
       { type = "unlock-recipe", recipe = gtu_item },
       { type = "unlock-recipe", recipe = utu_item },
     }
-    if idx == 1 then
-      table.insert(effects, { type = "unlock-recipe", recipe = shared.VALVE_NAME })
-    end
 
     table.insert(techs, {
       type = "technology",
       name = tier.tech_name,
       icons = sprites.make_tech_icons(tier),
       localised_name = { "technology-name.cfh-fluid-handling", tostring(idx) },
-      localised_description = { "technology-description.cfh-fluid-handling", tostring(tier.gtu_distance), tostring(tier.utu_distance) },
+      localised_description = { "technology-description.cfh-fluid-handling", tostring(tier.utu_distance) },
+      custom_tooltip_fields = {
+        {
+          name = { "cfh.tooltip-underground-range" },
+          value = { "cfh.tooltip-tiles", tostring(tier.utu_distance) },
+          order = 10,
+        },
+        {
+          name = { "cfh.tooltip-controls" },
+          value = { "cfh.tooltip-controls-value" },
+          order = 20,
+        },
+      },
       order = tech_order,
       prerequisites = spec.tech.prerequisites,
       effects = effects,
@@ -155,34 +178,7 @@ if shared.IS_NULLIUS then
     })
   end
 
-  -- Nullius underground valve & small pumps
-  local valve_plate = { r = 0.78, g = 0.58, b = 0.44, a = 1 }
-  local valve_trim  = { r = 0.96, g = 0.74, b = 0.20, a = 1 }
-  table.insert(items, {
-    type = "item",
-    name = shared.VALVE_NAME,
-    icons = sprites.make_valve_icons(valve_plate, valve_trim),
-    localised_name = { "entity-name.cfh-ug-one-way-valve" },
-    localised_description = { "entity-description.cfh-ug-one-way-valve", tostring(shared.VALVE_DISTANCE) },
-    subgroup = "pumping",
-    order = "nullius-dg",
-    place_result = shared.VALVE_NAME .. "-auto",
-    stack_size = 50,
-  })
-  table.insert(recipes, {
-    type = "recipe",
-    name = shared.VALVE_NAME,
-    categories = { "small-crafting" },
-    enabled = false,
-    energy_required = 2,
-    ingredients = {
-      { type = "item", name = "nullius-one-way-valve",      amount = 1 },
-      { type = "item", name = "nullius-underground-pipe-2", amount = 2 },
-    },
-    results = { { type = "item", name = shared.VALVE_NAME, amount = 1 } },
-    order = "nullius-dg",
-  })
-
+  -- Nullius underground small pumps
   local pump1_plate = { r = 0.78, g = 0.56, b = 0.44, a = 1 }
   local pump1_trim  = { r = 0.26, g = 0.82, b = 0.45, a = 1 }
   table.insert(items, {
@@ -190,7 +186,7 @@ if shared.IS_NULLIUS then
     name = "cfh-ug-small-pump-1",
     icons = sprites.make_pump_icons(pump1_plate, pump1_trim),
     localised_name = { "entity-name.cfh-ug-small-pump-t", "1" },
-    localised_description = { "entity-description.cfh-ug-pump", "15" },
+    localised_description = { "entity-description.cfh-ug-pump", tostring(shared.PUMP_NAMES["cfh-ug-small-pump-1"].distance) },
     subgroup = "pumping",
     order = "nullius-dp",
     place_result = "cfh-ug-small-pump-1-auto",
@@ -217,7 +213,7 @@ if shared.IS_NULLIUS then
     name = "cfh-ug-small-pump-2",
     icons = sprites.make_pump_icons(pump2_plate, pump2_trim),
     localised_name = { "entity-name.cfh-ug-small-pump-t", "2" },
-    localised_description = { "entity-description.cfh-ug-pump", "23" },
+    localised_description = { "entity-description.cfh-ug-pump", tostring(shared.PUMP_NAMES["cfh-ug-small-pump-2"].distance) },
     subgroup = "pumping",
     order = "nullius-fq",
     place_result = "cfh-ug-small-pump-2-auto",
@@ -295,6 +291,13 @@ else
       icons = sprites.make_connector_icons(tier, "gtu"),
       localised_name = { "item-name.cfh-gtu", { "cfh-tier." .. tier.id } },
       localised_description = { "item-description.cfh-gtu", tostring(tier.gtu_distance) },
+      custom_tooltip_fields = {
+        {
+          name = { "cfh.tooltip-underground-range" },
+          value = { "cfh.tooltip-tiles", tostring(tier.gtu_distance) },
+          order = 10,
+        },
+      },
       subgroup = "energy-pipe-distribution",
       order = "b[pipe]-c[cfh-" .. tier.id .. "-a]",
       place_result = shared.auto_name(tier.id, "gtu"),
@@ -307,6 +310,13 @@ else
       icons = sprites.make_connector_icons(tier, "utu"),
       localised_name = { "item-name.cfh-utu", { "cfh-tier." .. tier.id } },
       localised_description = { "item-description.cfh-utu", tostring(tier.utu_distance) },
+      custom_tooltip_fields = {
+        {
+          name = { "cfh.tooltip-underground-range" },
+          value = { "cfh.tooltip-tiles", tostring(tier.utu_distance) },
+          order = 10,
+        },
+      },
       subgroup = "energy-pipe-distribution",
       order = "b[pipe]-c[cfh-" .. tier.id .. "-b]",
       place_result = shared.auto_name(tier.id, "utu"),
@@ -345,7 +355,19 @@ else
       name = tier.tech_name,
       icons = sprites.make_tech_icons(tier),
       localised_name = { "technology-name.cfh-fluid-handling", tostring(idx) },
-      localised_description = { "technology-description.cfh-fluid-handling", tostring(tier.gtu_distance), tostring(tier.utu_distance) },
+      localised_description = { "technology-description.cfh-fluid-handling", tostring(tier.utu_distance) },
+      custom_tooltip_fields = {
+        {
+          name = { "cfh.tooltip-underground-range" },
+          value = { "cfh.tooltip-tiles", tostring(tier.utu_distance) },
+          order = 10,
+        },
+        {
+          name = { "cfh.tooltip-controls" },
+          value = { "cfh.tooltip-controls-value" },
+          order = 20,
+        },
+      },
       order = "d-a-cfh-" .. tostring(idx),
       prerequisites = spec.tech.prerequisites,
       effects = effects,
@@ -388,7 +410,7 @@ else
     name = "cfh-ug-small-pump-1",
     icons = sprites.make_pump_icons(t1.plate_tint, pump_trim),
     localised_name = { "entity-name.cfh-ug-small-pump" },
-    localised_description = { "entity-description.cfh-ug-pump", "10" },
+    localised_description = { "entity-description.cfh-ug-pump", tostring(shared.PUMP_NAMES["cfh-ug-small-pump-1"].distance) },
     subgroup = "energy-pipe-distribution",
     order = "b[pipe]-e[cfh-pump]",
     place_result = "cfh-ug-small-pump-1-auto",

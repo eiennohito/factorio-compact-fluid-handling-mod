@@ -372,7 +372,7 @@ script.on_event(defines.events.on_built_entity, function(event)
     elseif entity.type ~= "entity-ghost" and is_pipe_related_entity(entity) then
       core.cleanup_mismatched_pump_gauges_at(entity.surface, entity.position, nil)
     end
-    if shared.PUMP_NAMES[ename] or shared.CV_TO_PUMP[ename] or ename == shared.VALVE_NAME then
+    if shared.PUMP_NAMES[ename] or shared.CV_TO_PUMP[ename] or (shared.HAS_UG_VALVE and ename == shared.VALVE_NAME) then
       core.sync_overlays(entity)
     end
     if is_pipe_related_entity(entity) then
@@ -565,7 +565,7 @@ local function handle_non_player_built(event)
   elseif entity.type ~= "entity-ghost" and is_pipe_related_entity(entity) then
     core.cleanup_mismatched_pump_gauges_at(entity.surface, entity.position, nil)
   end
-  if shared.PUMP_NAMES[ename] or shared.CV_TO_PUMP[ename] or ename == shared.VALVE_NAME then
+  if shared.PUMP_NAMES[ename] or shared.CV_TO_PUMP[ename] or (shared.HAS_UG_VALVE and ename == shared.VALVE_NAME) then
     core.sync_overlays(entity)
   end
   if is_pipe_related_entity(entity) then
@@ -892,7 +892,9 @@ commands.add_command("cfh-kit", "Give test kit of Compact Fluid Handling items",
     player.insert({ name = shared.user_item_name(t.id, "gtu"), count = 50 })
     player.insert({ name = shared.user_item_name(t.id, "utu"), count = 50 })
   end
-  player.insert({ name = shared.VALVE_NAME, count = 20 })
+  if shared.HAS_UG_VALVE then
+    player.insert({ name = shared.VALVE_NAME, count = 20 })
+  end
   player.insert({ name = "cfh-ug-small-pump-1", count = 20 })
   if shared.IS_NULLIUS then
     player.insert({ name = "cfh-ug-small-pump-2", count = 20 })

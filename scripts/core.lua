@@ -1594,7 +1594,7 @@ function M.sync_overlays(entity)
       local sfx = (entity.direction == D.north) and "n" or "s"
       table.insert(draw_specs, { sprite = "cfh-ov-pump-" .. idx .. "-" .. sfx })
     end
-  elseif ename == shared.VALVE_NAME then
+  elseif shared.HAS_UG_VALVE and ename == shared.VALVE_NAME then
     if entity.direction == D.north or entity.direction == D.south then
       local sfx = (entity.direction == D.north) and "n" or "s"
       table.insert(draw_specs, { sprite = "cfh-ov-valve-" .. sfx })
@@ -1646,7 +1646,9 @@ function M.sync_all_overlays()
       end
     end
   end
-  table.insert(target_names, shared.VALVE_NAME)
+  if shared.HAS_UG_VALVE then
+    table.insert(target_names, shared.VALVE_NAME)
+  end
   for pname, _ in pairs(shared.PUMP_NAMES) do
     table.insert(target_names, pname)
   end

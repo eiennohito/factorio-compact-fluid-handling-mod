@@ -220,23 +220,6 @@ if mods["reskins-framework"] then
     return icons
   end
 
-  local function extract_valve_tint(src_valve)
-    if src_valve and src_valve.animations then
-      for _, dir_anim in pairs(src_valve.animations) do
-        if type(dir_anim) == "table" and dir_anim.layers then
-          for _, layer in ipairs(dir_anim.layers) do
-            if layer.tint then
-              return normalize_color(layer.tint)
-            end
-          end
-        elseif type(dir_anim) == "table" and dir_anim.tint then
-          return normalize_color(dir_anim.tint)
-        end
-      end
-    end
-    return normalize_color(util.color("#689ed3"))
-  end
-
   local NULLIUS_RESKIN_TIERS = {
     n1 = { default_tier = 2, plate_tint = { r = 0.84, g = 0.86, b = 0.90, a = 1 }, arrow_boost = 0.28 },
     n2 = { default_tier = 3, plate_tint = { r = 0.34, g = 0.62, b = 0.94, a = 1 }, arrow_boost = 0.42 },
@@ -338,30 +321,6 @@ if mods["reskins-framework"] then
   end
 
   if use_nullius_reskin then
-    -- Reskin Underground One-Way Valve to match reskins-nullius valve tint + aluminum plate
-    local v_plate = { r = 0.84, g = 0.86, b = 0.90, a = 1 }
-    local v_raw_tint = extract_valve_tint(data.raw.valve and data.raw.valve["nullius-one-way-valve"])
-    local v_trim = brighten_color(v_raw_tint, 0.12)
-    final_valve_trim = util.table.deepcopy(v_trim)
-    local v_icons = sprites.make_valve_icons(v_plate, v_trim)
-
-    local ve = data.raw.valve and data.raw.valve[shared.VALVE_NAME]
-    if ve then
-      ve.animations = sprites.make_valve_animations(v_plate, v_trim)
-      ve.icons = util.table.deepcopy(v_icons)
-    end
-    local ve_auto = data.raw["storage-tank"] and data.raw["storage-tank"][shared.VALVE_NAME .. "-auto"]
-    if ve_auto then
-      if ve_auto.pictures then
-        ve_auto.pictures.picture = sprites.make_valve_animations(v_plate, v_trim)
-      end
-      ve_auto.icons = util.table.deepcopy(v_icons)
-    end
-    local vi = data.raw.item and data.raw.item[shared.VALVE_NAME]
-    if vi then
-      vi.icons = util.table.deepcopy(v_icons)
-    end
-
     -- Reskin Underground Small Pumps 1 & 2 (Aluminum Tier 2 / Titanium-Tungsten Tier 4)
     local nullius_pumps = {
       { idx = "1", name = "cfh-ug-small-pump-1", ref_pipe = "nullius-pipe-2", default_tier = 2, plate_tint = { r = 0.84, g = 0.86, b = 0.90, a = 1 } },
@@ -425,13 +384,15 @@ do
     end
   end
 
-  for _, sfx in ipairs(dirs) do
-    table.insert(overlay_sprites, sprites.make_overlay_sprite(
-      "cfh-ov-valve-" .. sfx,
-      "valve-frame-" .. sfx .. ".png",
-      "valve-arrow-" .. sfx .. ".png",
-      final_valve_trim
-    ))
+  if shared.HAS_UG_VALVE then
+    for _, sfx in ipairs(dirs) do
+      table.insert(overlay_sprites, sprites.make_overlay_sprite(
+        "cfh-ov-valve-" .. sfx,
+        "valve-frame-" .. sfx .. ".png",
+        "valve-arrow-" .. sfx .. ".png",
+        final_valve_trim
+      ))
+    end
   end
 
   data:extend(overlay_sprites)

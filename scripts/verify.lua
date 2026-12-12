@@ -510,7 +510,7 @@ function M.run_all()
       and proto_icon_spec_ok(shared.auto_name(t1_id, "gtu"))
       and proto_icon_spec_ok(shared.entity_name(t1_id, "gtu", 3))
       and proto_icon_spec_ok(shared.entity_name(t1_id, "utu", 3))
-      and proto_icon_spec_ok(shared.VALVE_NAME)
+      and ((not shared.HAS_UG_VALVE) or proto_icon_spec_ok(shared.VALVE_NAME))
       and proto_icon_spec_ok("cfh-ug-small-pump-1")
 
     -- Verify runtime higher-object-above overlay creation and cleanup on real GTU(S, world S port -> local mask 1)
@@ -741,39 +741,68 @@ function M.run_all()
     ))
   end
 
-  -- V21: UTU +3 reach vs GTU reach, underground valve & small pump flow + Nullius/configurable-valves checks
+  -- V21: Unified connector/valve/pump reach (`underpipe + 1 + tier * 2`), underground valve & small pump flow + Nullius/configurable-valves checks
   do
     local gtu_d = shared.tier_distance(t1_id, "gtu")
     local utu_d = shared.tier_distance(t1_id, "utu")
-    local reach_ok = (utu_d == gtu_d + 3)
+    local reach_ok = (gtu_d == utu_d)
+      and ((not shared.HAS_UG_VALVE) or (shared.VALVE_DISTANCE == gtu_d))
+      and (shared.PUMP_NAMES["cfh-ug-small-pump-1"].distance == gtu_d)
+    if shared.IS_NULLIUS then
+      reach_ok = reach_ok
+        and (shared.tier_distance("n1", "gtu") == 18) and (shared.tier_distance("n1", "utu") == 18)
+        and (shared.tier_distance("n2", "gtu") == 24) and (shared.tier_distance("n2", "utu") == 24)
+        and (shared.tier_distance("n3", "gtu") == 30) and (shared.tier_distance("n3", "utu") == 30)
+        and (shared.PUMP_NAMES["cfh-ug-small-pump-2"].distance == 30)
+    else
+      reach_ok = reach_ok
+        and (shared.tier_distance("t1", "gtu") == 13) and (shared.tier_distance("t1", "utu") == 13)
+        and (shared.tier_distance("t2", "gtu") == 25) and (shared.tier_distance("t2", "utu") == 25)
+    end
 
-    -- Test exact UTU boundary vs GTU boundary:
-    -- Step = utu_d -> gap is (utu_d - 1), wait: distance delta between tile x=0 and x=utu_d+1 has `utu_d` tiles in between, or max_underground_distance check:
-    -- In Factorio, `max_underground_distance = D` allows entity at `0` to connect to entity at `D` (D-1 tiles gap? No: distance <= D! At distance == utu_d, UTU connects, GTU does NOT!).
+    -- Test exact UTU & GTU boundary: connects at distance == D, does NOT connect at D + 1
     local u1 = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 2), position = { 0.5, 60.5 }, direction = D.north, force = "player" })
     local u2 = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 8), position = { 0.5 + utu_d, 60.5 }, direction = D.north, force = "player" })
     local u3_too_far = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 8), position = { 0.5 + utu_d + 1, 62.5 }, direction = D.north, force = "player" })
     local u0_base = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 2), position = { 0.5, 62.5 }, direction = D.north, force = "player" })
     u1.add_fluid(1, { name = FLUID_A, amount = 50 })
+
+    local g1 = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 2), position = { 0.5, 64.5 }, direction = D.north, force = "player" })
+    local g2 = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 8), position = { 0.5 + gtu_d, 64.5 }, direction = D.north, force = "player" })
+    local g3_too_far = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 8), position = { 0.5 + gtu_d + 1, 66.5 }, direction = D.north, force = "player" })
+    local g0_base = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 2), position = { 0.5, 66.5 }, direction = D.north, force = "player" })
+    g1.add_fluid(1, { name = FLUID_A, amount = 50 })
+
     local boundary_ok = (u1.get_fluid_segment_id(1) == u2.get_fluid_segment_id(1))
       and (u0_base.get_fluid_segment_id(1) ~= u3_too_far.get_fluid_segment_id(1))
+      and (g1.get_fluid_segment_id(1) == g2.get_fluid_segment_id(1))
+      and (g0_base.get_fluid_segment_id(1) ~= g3_too_far.get_fluid_segment_id(1))
 
-    -- Valve + Underground Small Pump exist & connect South(input) -> North(output)
-    local v_out = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 4), position = { 40.5, 57.5 }, direction = D.north, force = "player" })
-    local v_ent = surface.create_entity({ name = shared.VALVE_NAME, position = { 40.5, 60.5 }, direction = D.north, force = "player" })
-    local v_in  = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 1), position = { 40.5, 63.5 }, direction = D.north, force = "player" })
-    local v_neighbors = (v_ent.valid and v_ent.fluidbox_neighbours and v_ent.fluidbox_neighbours[1]) or {}
-    local v_proto = prototypes.entity[shared.VALVE_NAME]
-    local actual_rate = v_proto and v_proto.get_valve_flow_rate() or -1
-    local setting_rate = settings.startup["cfh-ug-valve-flow-rate"] and settings.startup["cfh-ug-valve-flow-rate"].value or 0
-    local exp_rate = 5
-    if setting_rate > 0 then
-      exp_rate = setting_rate / 60
-    elseif shared.IS_NULLIUS and prototypes.entity["nullius-one-way-valve"] then
-      exp_rate = prototypes.entity["nullius-one-way-valve"].get_valve_flow_rate()
+    -- Valve (vanilla only) + Underground Small Pump exist & connect South(input) -> North(output)
+    local actual_rate = 0
+    local valve_ok
+    if shared.HAS_UG_VALVE then
+      local v_out = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 4), position = { 40.5, 57.5 }, direction = D.north, force = "player" })
+      local v_ent = surface.create_entity({ name = shared.VALVE_NAME, position = { 40.5, 60.5 }, direction = D.north, force = "player" })
+      local v_in  = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 1), position = { 40.5, 63.5 }, direction = D.north, force = "player" })
+      local v_neighbors = (v_ent.valid and v_ent.fluidbox_neighbours and v_ent.fluidbox_neighbours[1]) or {}
+      local v_proto = prototypes.entity[shared.VALVE_NAME]
+      actual_rate = v_proto and v_proto.get_valve_flow_rate() or -1
+      local setting_rate = settings.startup["cfh-ug-valve-flow-rate"] and settings.startup["cfh-ug-valve-flow-rate"].value or 0
+      local exp_rate = 5
+      if setting_rate > 0 then
+        exp_rate = setting_rate / 60
+      elseif shared.IS_NULLIUS and prototypes.entity["nullius-one-way-valve"] then
+        exp_rate = prototypes.entity["nullius-one-way-valve"].get_valve_flow_rate()
+      end
+      local rate_ok = (math.abs(actual_rate - exp_rate) < 0.001)
+      valve_ok = v_in.valid and v_ent.valid and v_out.valid and (v_ent.type == "valve") and (#v_neighbors == 2) and rate_ok
+    else
+      valve_ok = (prototypes.entity[shared.VALVE_NAME] == nil)
+        and (prototypes.entity[shared.VALVE_NAME .. "-auto"] == nil)
+        and (prototypes.item[shared.VALVE_NAME] == nil)
+        and (prototypes.recipe[shared.VALVE_NAME] == nil)
     end
-    local rate_ok = (math.abs(actual_rate - exp_rate) < 0.001)
-    local valve_ok = v_in.valid and v_ent.valid and v_out.valid and (v_ent.type == "valve") and (#v_neighbors == 2) and rate_ok
 
     local p_ent = surface.create_entity({ name = "cfh-ug-small-pump-1", position = { 45.5, 60.5 }, direction = D.north, force = "player" })
     local p_cat = shared.tier_connection_category(t1_id)
@@ -2443,7 +2472,10 @@ function M.run_all()
     end
 
     -- 1. Prototype integrity for *-auto storage-tank proxies and real items/entities
-    local fc_names = { "cfh-ug-small-pump-1", shared.VALVE_NAME }
+    local fc_names = { "cfh-ug-small-pump-1" }
+    if shared.HAS_UG_VALVE then
+      table.insert(fc_names, shared.VALVE_NAME)
+    end
     if shared.IS_NULLIUS then
       table.insert(fc_names, "cfh-ug-small-pump-2")
     end
@@ -2539,13 +2571,16 @@ function M.run_all()
       guides_p1_ok = guides_p1_ok and (d_cv[D.east] == p_reach) and (d_cv[D.west] == p_reach) and (d_cv[D.north] == nil)
     end
 
-    -- Check valve held connector gives identical open-port rays
-    cs.set_stack({ name = shared.VALVE_NAME, count = 1 })
-    local held_v = guides.get_held_connector(player)
-    local v_specs = guides.build_dummy_specs(surface, { x = 5.5, y = 418.5 }, held_v, 16, nil, nil, nil)
-    cs.clear()
-    local dv_open = specs_for(v_specs, open_gtu.position)
-    local guides_valve_ok = (dv_open[D.south] == 5) and (dv_open[D.west] == nil)
+    -- Check valve held connector gives identical open-port rays (when underground valve is enabled)
+    local guides_valve_ok = true
+    if shared.HAS_UG_VALVE then
+      cs.set_stack({ name = shared.VALVE_NAME, count = 1 })
+      local held_v = guides.get_held_connector(player)
+      local v_specs = guides.build_dummy_specs(surface, { x = 5.5, y = 418.5 }, held_v, 16, nil, nil, nil)
+      cs.clear()
+      local dv_open = specs_for(v_specs, open_gtu.position)
+      guides_valve_ok = (dv_open[D.south] == 5) and (dv_open[D.west] == nil)
+    end
 
     -- Nullius tier isolation & Tier-4 specs check on pump-2 vs n1/n2/n3 GTUs
     local tier_iso_ok = true
@@ -2564,7 +2599,7 @@ function M.run_all()
       end
       local tech_n3 = prototypes.technology["nullius-compact-fluid-handling-3"]
       local has_plumb6 = tech_n3 and tech_n3.prerequisites and tech_n3.prerequisites["nullius-plumbing-6"] ~= nil
-      tier_iso_ok = (p2_fc ~= nil) and (p2_fc.tier == "n3") and (p2_fc.distance == 23) and has_ug4_ing and has_plumb6
+      tier_iso_ok = (p2_fc ~= nil) and (p2_fc.tier == "n3") and (p2_fc.distance == shared.tier_distance("n3", "utu")) and has_ug4_ing and has_plumb6
 
       if shared.ISOLATE_PIPE_TIERS and t3_id then
         local gn1 = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 4), position = { 45.5, 415.5 }, direction = D.north, force = "player" })
@@ -2591,13 +2626,16 @@ function M.run_all()
 
     local gh_p_auto = surface.create_entity({ name = "entity-ghost", inner_name = "cfh-ug-small-pump-1-auto", position = { 55.5, 418.5 }, direction = D.west, force = "player" })
     local gh_p_real = core.replace_flow_control_auto(gh_p_auto, player)
-    local gh_v_auto = surface.create_entity({ name = "entity-ghost", inner_name = shared.VALVE_NAME .. "-auto", position = { 58.5, 418.5 }, direction = D.south, force = "player" })
-    local gh_v_real = core.replace_flow_control_auto(gh_v_auto, player)
-    local real_v_auto = surface.create_entity({ name = shared.VALVE_NAME .. "-auto", position = { 61.5, 418.5 }, direction = D.east, force = "player" })
-    local real_v = core.replace_flow_control_auto(real_v_auto, player)
     local fc_replace_ok = gh_p_real and gh_p_real.valid and (gh_p_real.type == "entity-ghost") and (gh_p_real.ghost_name == "cfh-ug-small-pump-1") and (gh_p_real.direction == D.west)
-      and gh_v_real and gh_v_real.valid and (gh_v_real.type == "entity-ghost") and (gh_v_real.ghost_name == shared.VALVE_NAME) and (gh_v_real.direction == D.south)
-      and real_v and real_v.valid and (real_v.name == shared.VALVE_NAME) and (real_v.direction == D.east)
+    if shared.HAS_UG_VALVE then
+      local gh_v_auto = surface.create_entity({ name = "entity-ghost", inner_name = shared.VALVE_NAME .. "-auto", position = { 58.5, 418.5 }, direction = D.south, force = "player" })
+      local gh_v_real = core.replace_flow_control_auto(gh_v_auto, player)
+      local real_v_auto = surface.create_entity({ name = shared.VALVE_NAME .. "-auto", position = { 61.5, 418.5 }, direction = D.east, force = "player" })
+      local real_v = core.replace_flow_control_auto(real_v_auto, player)
+      fc_replace_ok = fc_replace_ok
+        and gh_v_real and gh_v_real.valid and (gh_v_real.type == "entity-ghost") and (gh_v_real.ghost_name == shared.VALVE_NAME) and (gh_v_real.direction == D.south)
+        and real_v and real_v.valid and (real_v.name == shared.VALVE_NAME) and (real_v.direction == D.east)
+    end
 
     -- Anti-mix rejection between opposing FLUID_A (north) and FLUID_B (south) ports
     -- Place them `half` tiles away from center so each reaches the pump (`half <= p_reach`)

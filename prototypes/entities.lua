@@ -656,7 +656,7 @@ local function make_ug_pump(cfg)
 end
 
 -- Underground One-Way Valve
-do
+if shared.HAS_UG_VALVE then
   local valve_tint_plate = shared.IS_NULLIUS
     and { r = 0.78, g = 0.58, b = 0.44, a = 1 }
     or  { r = 0.74, g = 0.75, b = 0.69, a = 1 }
@@ -734,7 +734,7 @@ make_ug_pump({
   tier_id = shared.IS_NULLIUS and "n1" or "t1",
   source_pump = shared.IS_NULLIUS and "nullius-small-pump-1" or "pump",
   gauge_base = "cfh-ug-pump-gauge-1",
-  distance = shared.IS_NULLIUS and 15 or 10,
+  distance = shared.PUMP_NAMES["cfh-ug-small-pump-1"].distance,
   max_health = shared.IS_NULLIUS and 120 or 150,
   volume = shared.IS_NULLIUS and 400 or 200,
   pumping_speed = 10,
@@ -757,7 +757,7 @@ if shared.IS_NULLIUS then
     tier_id = "n3",
     source_pump = "nullius-small-pump-2",
     gauge_base = "cfh-ug-pump-gauge-2",
-    distance = 23,
+    distance = shared.PUMP_NAMES["cfh-ug-small-pump-2"].distance,
     max_health = 180,
     volume = 400,
     pumping_speed = 20,

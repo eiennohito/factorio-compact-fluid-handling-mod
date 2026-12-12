@@ -235,7 +235,7 @@ if is_nullius then
       regular_pipe_item = "nullius-pipe-2",
       connection_category = "cfh-tier-n1",
       owns_source_pipes = true,
-      gtu_distance = 15,
+      gtu_distance = 18,
       utu_distance = 18,
       max_health = 200,
       volume = 400,
@@ -252,8 +252,8 @@ if is_nullius then
       regular_pipe_item = "nullius-pipe-3",
       connection_category = "cfh-tier-n2",
       owns_source_pipes = true,
-      gtu_distance = 19,
-      utu_distance = 22,
+      gtu_distance = 24,
+      utu_distance = 24,
       max_health = 250,
       volume = 400,
       plate_tint = { r = 0.44, g = 0.64, b = 0.88, a = 1 },
@@ -269,8 +269,8 @@ if is_nullius then
       regular_pipe_item = "nullius-pipe-4",
       connection_category = "cfh-tier-n3",
       owns_source_pipes = true,
-      gtu_distance = 23,
-      utu_distance = 26,
+      gtu_distance = 30,
+      utu_distance = 30,
       max_health = 300,
       volume = 400,
       plate_tint = { r = 0.92, g = 0.88, b = 0.72, a = 1 },
@@ -289,7 +289,7 @@ else
       regular_pipe_item = "pipe",
       connection_category = "default",
       owns_source_pipes = false,
-      gtu_distance = 10,
+      gtu_distance = 13,
       utu_distance = 13,
       max_health = 150,
       volume = 100,
@@ -305,8 +305,8 @@ else
       regular_pipe_item = "pipe",
       connection_category = "cfh-tier-t2",
       owns_source_pipes = false,
-      gtu_distance = 20,
-      utu_distance = 23,
+      gtu_distance = 25,
+      utu_distance = 25,
       max_health = 250,
       volume = 150,
       plate_tint = { r = 0.42, g = 0.50, b = 0.62, a = 1 },
@@ -506,11 +506,15 @@ function M.is_transient_entity(name)
   return false
 end
 
+local pump_valve_tier = is_nullius and "n1" or "t1"
+local pump1_dist = M.tier_distance(pump_valve_tier, "utu")
+local pump2_dist = M.tier_distance("n3", "utu")
+
 M.PUMP_NAMES = {
-  ["cfh-ug-small-pump-1"]    = { distance = is_nullius and 15 or 10, tier = is_nullius and "n1" or "t1" },
-  ["cfh-ug-small-pump-1-cv"] = { distance = is_nullius and 15 or 10, tier = is_nullius and "n1" or "t1" },
-  ["cfh-ug-small-pump-2"]    = { distance = 23, tier = "n3" },
-  ["cfh-ug-small-pump-2-cv"] = { distance = 23, tier = "n3" },
+  ["cfh-ug-small-pump-1"]    = { distance = pump1_dist, tier = pump_valve_tier },
+  ["cfh-ug-small-pump-1-cv"] = { distance = pump1_dist, tier = pump_valve_tier },
+  ["cfh-ug-small-pump-2"]    = { distance = pump2_dist, tier = "n3" },
+  ["cfh-ug-small-pump-2-cv"] = { distance = pump2_dist, tier = "n3" },
 }
 
 M.PUMP_TO_CV = {
@@ -523,32 +527,34 @@ M.CV_TO_PUMP = {
   ["cfh-ug-small-pump-2-cv"] = "cfh-ug-small-pump-2",
 }
 
+M.HAS_UG_VALVE = not is_nullius
 M.VALVE_NAME = "cfh-ug-one-way-valve"
-M.VALVE_DISTANCE = is_nullius and 15 or 10
+M.VALVE_DISTANCE = pump1_dist
 
-local pump_valve_tier = is_nullius and "n1" or "t1"
 M.FLOW_CONTROL_ITEMS = {
   ["cfh-ug-small-pump-1"] = {
     auto = "cfh-ug-small-pump-1-auto",
     real = "cfh-ug-small-pump-1",
     kind = "pump",
-    distance = is_nullius and 15 or 10,
+    distance = pump1_dist,
     tier = pump_valve_tier,
   },
-  [M.VALVE_NAME] = {
+}
+if M.HAS_UG_VALVE then
+  M.FLOW_CONTROL_ITEMS[M.VALVE_NAME] = {
     auto = M.VALVE_NAME .. "-auto",
     real = M.VALVE_NAME,
     kind = "valve",
     distance = M.VALVE_DISTANCE,
     tier = pump_valve_tier,
-  },
-}
+  }
+end
 if is_nullius then
   M.FLOW_CONTROL_ITEMS["cfh-ug-small-pump-2"] = {
     auto = "cfh-ug-small-pump-2-auto",
     real = "cfh-ug-small-pump-2",
     kind = "pump",
-    distance = 23,
+    distance = pump2_dist,
     tier = "n3",
   }
 end
@@ -560,7 +566,7 @@ end
 
 function M.is_flow_control_entity(name)
   if not name then return false end
-  return M.PUMP_NAMES[name] ~= nil or name == M.VALVE_NAME
+  return M.PUMP_NAMES[name] ~= nil or (M.HAS_UG_VALVE and name == M.VALVE_NAME)
 end
 
 return M

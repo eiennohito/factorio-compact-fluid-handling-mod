@@ -93,20 +93,4 @@ if shared.IS_NULLIUS then
       end
     end
   end
-
-  -- Sync valve resistances & extent from nullius-underground-pipe-2
-  local n1_src = data.raw["pipe-to-ground"]["nullius-underground-pipe-2"]
-  for _, vent in ipairs({
-    data.raw.valve and data.raw.valve[shared.VALVE_NAME],
-    data.raw["storage-tank"] and data.raw["storage-tank"][shared.VALVE_NAME .. "-auto"],
-  }) do
-    if vent and n1_src then
-      if n1_src.resistances then
-        vent.resistances = util.table.deepcopy(n1_src.resistances)
-      end
-      if vent.fluid_box and n1_src.fluid_box and n1_src.fluid_box.max_pipeline_extent then
-        vent.fluid_box.max_pipeline_extent = n1_src.fluid_box.max_pipeline_extent
-      end
-    end
-  end
 end
