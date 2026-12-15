@@ -38,7 +38,6 @@ local GRID_STEP = {
 }
 
 M.DEFAULT_SEARCH_RADIUS = 32
-local DRAG_TIMEOUT_TICKS = 120
 
 local function get_player_store(player_index)
   storage.guides = storage.guides or {}
@@ -76,9 +75,12 @@ function M.clear(player_index)
   g.dummy_force_index = nil
   g.anchor = nil
   g.last_search_rad = nil
+  g.last_held_reach = nil
   g.last_held_key = nil
   g.last_active_fluid = nil
-  g.last_drag_key = nil
+  if storage.pending_guide_refresh then
+    storage.pending_guide_refresh[player_index] = nil
+  end
 end
 
 function M.clear_legacy_crossing_renders()
@@ -180,122 +182,7 @@ local function resolve_conflict_clip_limit(limit, dir, opp_dir, self_fluid, my_p
   return math.min(limit, win_cap)
 end
 
--- Computes exact valid ray length along `dir` from `origin_pos`:
--- - Clipped before physical axis blockers and closer equal/higher-priority perpendicular connectors,
---   while passing through lower-priority perpendicular connectors.
--- - For auto cursors, also applies 1D Voronoi/priority clipping against opposing conflicting-fluid
---   peers up to `max_range + held_reach` so conflicting guide rays never overlap on ambiguous tiles.
-function M.compute_ray_length(surface, origin_pos, dir, max_range, exclude_entity, expected_cat, self_rank, self_fluid, recent_set, active_fluid, held_reach, is_manual)
-  local ox = origin_pos.x or origin_pos[1]
-  local oy = origin_pos.y or origin_pos[2]
-  local vec = shared.DIR_VECTOR[dir]
-  if not (ox and oy and vec and surface and surface.valid) then return 0 end
-
-  local h_reach = held_reach or max_range
-  local manual = (is_manual == true)
-  local my_pref = core.fluid_preference_score(self_fluid, active_fluid)
-  local my_rank = self_rank or 0
-  local opp_dir = shared.opposite_dir(dir)
-  local dir_bit = shared.dir_to_bit(dir)
-  local opp_bit = shared.dir_to_bit(opp_dir)
-  local sidx = surface.index
-
-  local limit = max_range
-  local max_scan = manual and max_range or (max_range + h_reach)
-  local best_perp_pref, best_perp_rank = nil, nil
-  local fluid_cache = { by_uid = {}, by_seg = {} }
-  local by_step = core.collect_strip_entities_by_step(surface, ox, oy, vec, max_scan, expected_cat)
-
-  for dist = 1, max_scan do
-    if limit <= 0 then
-      return 0
-    end
-    if dist > limit + h_reach then
-      break
-    end
-
-    local found = by_step[dist]
-    if found then
-      local p = { x = ox + vec.x * dist, y = oy + vec.y * dist }
-      local c_rank = tile_recent_rank(recent_set, sidx, p)
-      local stop_scan = false
-
-      for _, candidate in ipairs(found) do
-        local valid_fc, cname = is_fluid_entity_valid(candidate, exclude_entity)
-        if valid_fc then
-          local cparsed = shared.parse_entity_name(cname)
-          if cparsed and (not cparsed.is_preview) and (not cparsed.is_auto) then
-            if (not expected_cat) or (shared.tier_connection_category(cparsed.tier) == expected_cat) then
-              local c_wmask = core.get_planned_world_mask(candidate)
-              local has_opp = shared.has_bit(c_wmask, opp_bit)
-              local has_same = shared.has_bit(c_wmask, dir_bit)
-              local blocks_axis = has_opp or has_same
-
-              if blocks_axis then
-                limit = math.min(limit, dist - 1)
-                stop_scan = true
-              end
-
-              if not manual then
-                local c_fluid = core.get_entity_fluid_id(candidate, false, fluid_cache)
-                local c_pref = core.fluid_preference_score(c_fluid, active_fluid)
-                local c_reach = shared.tier_distance(cparsed.tier, cparsed.kind)
-                local is_blocked_midspan = false
-                if has_opp and shared.has_bit(core.get_connected_underground_mask(candidate), opp_bit) then
-                  local cp = core.scan_opposing_pipe(surface, p, opp_dir, c_reach, true, expected_cat, true, false, fluid_cache)
-                  is_blocked_midspan = not core.is_span_endpoint_split_eligible(c_rank, c_fluid, cp and cp.entity, cp and cp.fluid_id, sidx, recent_set, active_fluid)
-                end
-
-                if not is_blocked_midspan then
-                  limit = resolve_conflict_clip_limit(limit, dir, opp_dir, self_fluid, my_pref, my_rank, h_reach, dist, c_fluid, c_pref, c_rank, c_reach, best_perp_pref, best_perp_rank)
-                end
-
-                if not blocks_axis then
-                  if not core.is_higher_priority_score(my_pref, my_rank, c_pref, c_rank) then
-                    limit = math.min(limit, dist - 1)
-                  end
-                  if (not best_perp_pref) or core.is_higher_priority_score(c_pref, c_rank, best_perp_pref, best_perp_rank) then
-                    best_perp_pref = c_pref
-                    best_perp_rank = c_rank
-                  end
-                end
-              end
-            end
-          elseif not cparsed then
-            local c_mask, c_reaches = core.get_underground_port_reaches(candidate, expected_cat)
-            local has_opp = shared.has_bit(c_mask, opp_bit)
-            local has_same = shared.has_bit(c_mask, dir_bit)
-            if has_opp or has_same then
-              local c_reach = c_reaches[opp_dir] or 0
-              limit = math.min(limit, dist - 1)
-              stop_scan = true
-              if has_opp and (not manual) and c_reach > 0 then
-                local c_fluid = core.get_entity_fluid_id(candidate, false, fluid_cache)
-                local c_pref = core.fluid_preference_score(c_fluid, active_fluid)
-                local is_blocked_midspan = false
-                if shared.has_bit(core.get_connected_underground_mask(candidate), opp_bit) then
-                  local cp = core.scan_opposing_pipe(surface, p, opp_dir, c_reach, true, expected_cat, true, false, fluid_cache)
-                  is_blocked_midspan = not core.is_span_endpoint_split_eligible(c_rank, c_fluid, cp and cp.entity, cp and cp.fluid_id, sidx, recent_set, active_fluid)
-                end
-                if not is_blocked_midspan then
-                  limit = resolve_conflict_clip_limit(limit, dir, opp_dir, self_fluid, my_pref, my_rank, h_reach, dist, c_fluid, c_pref, c_rank, c_reach, best_perp_pref, best_perp_rank)
-                end
-              end
-            end
-          end
-        end
-      end
-
-      if stop_scan then
-        break
-      end
-    end
-  end
-
-  return math.max(0, limit)
-end
-
-function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_entity, recent_set, active_fluid, drag_state, axis_filter)
+function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_entity, recent_set, active_fluid, axis_filter)
   local specs = {}
   if not (surface and surface.valid and center_pos and held) then
     return specs
@@ -303,7 +190,6 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
 
   local is_flow_control = (held.is_flow_control == true)
   local is_manual = (held.parsed ~= nil and held.parsed.is_auto == false)
-  local is_fixed_ports = is_manual or is_flow_control
   local cx = center_pos.x or center_pos[1]
   local cy = center_pos.y or center_pos[2]
   local h_reach = held.reach or 18
@@ -312,21 +198,6 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
   local extent = radius + scan_margin
   local sidx = surface.index
   local held_cat = held.category
-
-  local drag_filter_active = false
-  local drag_axis_coord = nil
-  local drag_trail = nil
-  if drag_state and (not is_fixed_ports) and held.kind == "utu"
-    and (not drag_state.parallel_bus)
-    and drag_state.surface_index == surface.index
-    and drag_state.tier == held.tier
-    and drag_state.axis
-    and drag_state.anchor_entity and drag_state.anchor_entity.valid
-    and (not game or (game.tick - (drag_state.last_tick or 0)) <= DRAG_TIMEOUT_TICKS) then
-    drag_filter_active = true
-    drag_axis_coord = (drag_state.axis == "x") and math.floor(drag_state.anchor_pos.y) or math.floor(drag_state.anchor_pos.x)
-    drag_trail = (drag_state.trail_entity and drag_state.trail_entity.valid) and drag_state.trail_entity or nil
-  end
 
   local live_ents, ghost_ents
   if axis_filter then
@@ -360,11 +231,6 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
     end
     live_ents = merge_axis_lists(hl, vl)
     ghost_ents = merge_axis_lists(hg, vg)
-  elseif drag_filter_active then
-    local drag_area = (drag_state.axis == "x")
-      and { { cx - extent, drag_axis_coord + 0.01 }, { cx + extent, drag_axis_coord + 0.99 } }
-      or { { drag_axis_coord + 0.01, cy - extent }, { drag_axis_coord + 0.99, cy + extent } }
-    live_ents, ghost_ents = core.find_ug_entities_in_area_split(surface, drag_area, held_cat)
   else
     live_ents, ghost_ents = core.find_ug_entities_in_area_split(surface, {
       { cx - extent, cy - extent },
@@ -387,7 +253,9 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
           return fn, rec.pref
         end
       end
-      local fn = core.get_entity_fluid_id(ent, false, fluid_cache)
+      local fn = rec.has_upgrade
+        and core.get_planned_fluid_id(ent, fluid_cache)
+        or core.get_entity_fluid_id(ent, false, fluid_cache)
       rec.fluid_id = fn
       rec.pref = (active_fluid == nil) and 1 or ((fn == active_fluid) and 2 or ((fn == nil) and 1 or 0))
       rec.fluid_loaded = true
@@ -413,7 +281,7 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
   local fty = axis_filter and axis_filter.ty or nil
 
   local function add_entity_rec(ent, is_ghost)
-    if (not ent) or ent == exclude_entity or ent == drag_trail then
+    if (not ent) or ent == exclude_entity then
       return
     end
     local epos = ent.position
@@ -460,17 +328,20 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
       local ltw = LOCAL_TO_WORLD[lm]
       local actual_wmask = (ltw and ltw[edir]) or shared.local_to_world(lm, edir)
       local wmask = actual_wmask
+      local has_upgrade = false
       if (not is_ghost) and ent.to_be_upgraded and ent.to_be_upgraded() then
         local up_proto = ent.get_upgrade_target()
         local up_info = up_proto and shared.parse_entity_name(up_proto.name) or nil
         if up_info and (not up_info.is_auto) and (not up_info.is_preview)
           and up_info.tier == pmeta.tier and up_info.kind == pmeta.kind then
           wmask = shared.local_to_world(up_info.mask or 0, edir)
+          has_upgrade = true
         end
       end
       local rec = {
         is_cfh = true,
         is_ghost = is_ghost,
+        has_upgrade = has_upgrade,
         is_single_fb = pmeta.is_single_fb,
         single_ug_mask = SINGLE_BIT_MASK[actual_wmask] and actual_wmask or nil,
         ent = ent,
@@ -787,152 +658,125 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
   local held_tier = held.tier
   for vi = 1, view_n do
     local rec = view_recs[vi]
-    local skip_for_drag = false
-    if drag_filter_active then
-      local rec_coord = (drag_state.axis == "x") and rec.ty or rec.tx
-      if rec_coord ~= drag_axis_coord then
-        skip_for_drag = true
-      end
-    end
+    local conn_mask = get_rec_conn_mask(rec)
 
-    if not skip_for_drag then
-      local conn_mask = get_rec_conn_mask(rec)
+    if rec.is_cfh then
+      local self_fluid, self_pref = get_rec_fluid(rec)
+      local eff_range = (rec.reach < h_reach) and rec.reach or h_reach
+      local rec_wm = rec.wmask
+      for di = 1, 4 do
+        local dir = DIR_ORDER[di]
+        local dir_is_x = (dir == D.east or dir == D.west)
+        local axis_ok = true
+        if axis_filter then
+          axis_ok = dir_is_x and (rec.ty == fty) or ((not dir_is_x) and (rec.tx == ftx))
+        end
 
-      if rec.is_cfh then
-        local self_fluid, self_pref = get_rec_fluid(rec)
-        local eff_range = (rec.reach < h_reach) and rec.reach or h_reach
-        local rec_wm = rec.wmask
-        for di = 1, 4 do
-          local dir = DIR_ORDER[di]
-          local dir_is_x = (dir == D.east or dir == D.west)
-          local axis_ok = true
-          if drag_filter_active then
-            axis_ok = (drag_state.axis == "x") and dir_is_x or ((drag_state.axis == "y") and (not dir_is_x))
-          end
-          if axis_ok and axis_filter then
-            axis_ok = dir_is_x and (rec.ty == fty) or ((not dir_is_x) and (rec.tx == ftx))
-          end
+        if axis_ok then
+          local bit_val = DIR_TO_BIT[dir]
+          local opp_dir = OPP_DIR[dir]
+          local opp_bit = DIR_TO_BIT[opp_dir]
+          local is_connected = band(conn_mask, bit_val) ~= 0
+          local allow_dir = false
 
-          if axis_ok then
-            local bit_val = DIR_TO_BIT[dir]
-            local opp_dir = OPP_DIR[dir]
-            local opp_bit = DIR_TO_BIT[opp_dir]
-            local is_connected = band(conn_mask, bit_val) ~= 0
-            local allow_dir = false
-
-            if drag_filter_active then
-              if rec.ent == drag_state.anchor_entity then
-                allow_dir = (dir == drag_state.drag_dir)
-              elseif band(rec_wm, bit_val) ~= 0 and (not is_connected) then
-                allow_dir = true
+          if is_flow_control then
+            if band(rec_wm, bit_val) ~= 0 then
+              allow_dir = true
+            end
+          elseif is_manual then
+            if band(rec_wm, bit_val) ~= 0 then
+              allow_dir = true
+            end
+          elseif is_connected then
+            if is_rec_dir_split_eligible(rec, dir) then
+              allow_dir = true
+            end
+          else
+            local is_perp = band(rec_wm, bor(bit_val, opp_bit)) == 0
+            if is_perp then
+              local sh
+              if dir_is_x then
+                sh = rec.perp_sh_x
+                if sh == nil then
+                  sh = is_shadowed_indexed(rec, D.east, self_pref, rec.rank)
+                    or is_shadowed_indexed(rec, D.west, self_pref, rec.rank)
+                  rec.perp_sh_x = sh
+                end
+              else
+                sh = rec.perp_sh_y
+                if sh == nil then
+                  sh = is_shadowed_indexed(rec, D.north, self_pref, rec.rank)
+                    or is_shadowed_indexed(rec, D.south, self_pref, rec.rank)
+                  rec.perp_sh_y = sh
+                end
               end
-            elseif is_flow_control then
-              if band(rec_wm, bit_val) ~= 0 then
-                allow_dir = true
-              end
-            elseif is_manual then
-              if band(rec_wm, bit_val) ~= 0 then
-                allow_dir = true
-              end
-            elseif is_connected then
-              if is_rec_dir_split_eligible(rec, dir) then
+              if not sh then
                 allow_dir = true
               end
             else
-              local is_perp = band(rec_wm, bor(bit_val, opp_bit)) == 0
-              if is_perp then
-                local sh
-                if dir_is_x then
-                  sh = rec.perp_sh_x
-                  if sh == nil then
-                    sh = is_shadowed_indexed(rec, D.east, self_pref, rec.rank)
-                      or is_shadowed_indexed(rec, D.west, self_pref, rec.rank)
-                    rec.perp_sh_x = sh
-                  end
-                else
-                  sh = rec.perp_sh_y
-                  if sh == nil then
-                    sh = is_shadowed_indexed(rec, D.north, self_pref, rec.rank)
-                      or is_shadowed_indexed(rec, D.south, self_pref, rec.rank)
-                    rec.perp_sh_y = sh
-                  end
-                end
-                if not sh then
-                  allow_dir = true
-                end
-              else
-                allow_dir = true
-              end
+              allow_dir = true
             end
+          end
 
-            if allow_dir then
-              local ray_len = compute_ray_length_indexed(rec, dir, eff_range)
-              if ray_len > 0 then
-                specs[#specs + 1] = {
-                  name = guide_ray_name(held_tier, ray_len),
-                  position = rec.pos,
+          if allow_dir then
+            local ray_len = compute_ray_length_indexed(rec, dir, eff_range)
+            if ray_len > 0 then
+              specs[#specs + 1] = {
+                name = guide_ray_name(held_tier, ray_len),
+                position = rec.pos,
+                direction = dir,
+                mode = "active",
+                world_mask = bit_val,
+                length = ray_len,
+                fluid_id = self_fluid,
+                pref_score = self_pref,
+                recent_rank = rec.rank,
+              }
+            end
+          end
+        end
+      end
+    else
+      local tbase = nil
+      local rec_um = rec.ug_mask
+      for di = 1, 4 do
+        local dir = DIR_ORDER[di]
+        local dir_is_x = (dir == D.east or dir == D.west)
+        local axis_ok = true
+        if axis_filter then
+          axis_ok = dir_is_x and (rec.ty == fty) or ((not dir_is_x) and (rec.tx == ftx))
+        end
+
+        local bit_val = DIR_TO_BIT[dir]
+        if axis_ok and band(rec_um, bit_val) ~= 0 then
+          local dr = (rec.reach_by_dir and rec.reach_by_dir[dir]) or rec.reach
+          local eff_range = (dr < h_reach) and dr or h_reach
+          local is_connected = band(conn_mask, bit_val) ~= 0
+          local allow_dir = is_flow_control
+            or is_manual
+            or (not is_connected)
+            or ((active_fluid ~= nil or rec.rank > 0 or recent_set ~= nil) and is_rec_dir_split_eligible(rec, dir))
+          if allow_dir then
+            local ray_len = compute_ray_length_indexed(rec, dir, eff_range)
+            if ray_len > 0 then
+              local self_fluid, self_pref = get_rec_fluid(rec)
+              if not tbase then
+                tbase = tostring(floor(rec.pos.x * 2)) .. ":" .. tostring(floor(rec.pos.y * 2))
+              end
+              local tdkey = tbase .. ":" .. tostring(dir)
+              local slot = passive_by_tile_dir[tdkey]
+              if not slot then
+                passive_by_tile_dir[tdkey] = {
+                  position = { x = rec.pos.x, y = rec.pos.y },
                   direction = dir,
-                  mode = "active",
                   world_mask = bit_val,
                   length = ray_len,
                   fluid_id = self_fluid,
                   pref_score = self_pref,
                   recent_rank = rec.rank,
                 }
-              end
-            end
-          end
-        end
-      else
-        local tbase = nil
-        local rec_um = rec.ug_mask
-        for di = 1, 4 do
-          local dir = DIR_ORDER[di]
-          local dir_is_x = (dir == D.east or dir == D.west)
-          local axis_ok = true
-          if drag_filter_active then
-            axis_ok = (drag_state.axis == "x") and dir_is_x or ((drag_state.axis == "y") and (not dir_is_x))
-          end
-          if axis_ok and axis_filter then
-            axis_ok = dir_is_x and (rec.ty == fty) or ((not dir_is_x) and (rec.tx == ftx))
-          end
-
-          local bit_val = DIR_TO_BIT[dir]
-          if axis_ok and band(rec_um, bit_val) ~= 0 then
-            local dr = (rec.reach_by_dir and rec.reach_by_dir[dir]) or rec.reach
-            local eff_range = (dr < h_reach) and dr or h_reach
-            local is_connected = band(conn_mask, bit_val) ~= 0
-            local allow_dir = false
-            if drag_filter_active then
-              allow_dir = not is_connected
-            else
-              allow_dir = is_flow_control
-                or is_manual
-                or (not is_connected)
-                or ((active_fluid ~= nil or rec.rank > 0 or recent_set ~= nil) and is_rec_dir_split_eligible(rec, dir))
-            end
-            if allow_dir then
-              local ray_len = compute_ray_length_indexed(rec, dir, eff_range)
-              if ray_len > 0 then
-                local self_fluid, self_pref = get_rec_fluid(rec)
-                if not tbase then
-                  tbase = tostring(floor(rec.pos.x * 2)) .. ":" .. tostring(floor(rec.pos.y * 2))
-                end
-                local tdkey = tbase .. ":" .. tostring(dir)
-                local slot = passive_by_tile_dir[tdkey]
-                if not slot then
-                  passive_by_tile_dir[tdkey] = {
-                    position = { x = rec.pos.x, y = rec.pos.y },
-                    direction = dir,
-                    world_mask = bit_val,
-                    length = ray_len,
-                    fluid_id = self_fluid,
-                    pref_score = self_pref,
-                    recent_rank = rec.rank,
-                  }
-                elseif ray_len > slot.length then
-                  slot.length = ray_len
-                end
+              elseif ray_len > slot.length then
+                slot.length = ray_len
               end
             end
           end
@@ -990,26 +834,11 @@ local function held_cache_key(held)
   return tostring(held.tier) .. ":" .. tostring(held.kind) .. ":" .. is_fc .. ":" .. is_man
 end
 
-local function drag_cache_key(drag_state, held, surface_index)
-  if not (drag_state and held and held.kind == "utu"
-    and (not drag_state.parallel_bus)
-    and (not held.is_flow_control) and (held.parsed == nil or held.parsed.is_auto ~= false)
-    and drag_state.surface_index == surface_index
-    and drag_state.tier == held.tier
-    and drag_state.axis
-    and drag_state.anchor_entity and drag_state.anchor_entity.valid
-    and (not game or (game.tick - (drag_state.last_tick or 0)) <= DRAG_TIMEOUT_TICKS)) then
-    return "none"
-  end
-  local ap = drag_state.anchor_pos
-  local ax = ap and math.floor(ap.x) or 0
-  local ay = ap and math.floor(ap.y) or 0
-  local tid = (drag_state.trail_entity and drag_state.trail_entity.valid and drag_state.trail_entity.unit_number) or 0
-  return tostring(ax) .. ":" .. tostring(ay) .. ":" .. tostring(drag_state.axis) .. ":" .. tostring(drag_state.drag_dir) .. ":" .. tostring(tid)
-end
-
 function M.refresh_for_player(player, exclude_entity, changed_pos)
   if not (player and player.valid) then return end
+  if storage.pending_guide_refresh then
+    storage.pending_guide_refresh[player.index] = nil
+  end
 
   local held = M.get_held_connector(player)
   if not held then
@@ -1033,13 +862,11 @@ function M.refresh_for_player(player, exclude_entity, changed_pos)
 
   local recent_set = core.get_player_recent_set(player)
   local active_fluid = (storage.cursor_fluid and storage.cursor_fluid[player.index]) or nil
-  local drag_state = storage.drag and storage.drag[player.index] or nil
   local zoom = (type(player.zoom) == "number" and player.zoom > 0) and player.zoom or 1
   local search_rad = math.max(M.DEFAULT_SEARCH_RADIUS, (held.reach or 18) + 6, math.min(64, math.ceil(36 / math.max(0.25, zoom))))
   local ppos = player.position
   local held_key = held_cache_key(held)
   local fluid_key = active_fluid or false
-  local d_key = drag_cache_key(drag_state, held, surface.index)
 
   local axis_filter = nil
   if changed_pos and g.dummy_map and g.anchor and g.anchor.surface_index == surface.index then
@@ -1048,8 +875,7 @@ function M.refresh_for_player(player, exclude_entity, changed_pos)
     if (dx * dx + dy * dy) <= 64
       and g.last_search_rad == search_rad
       and g.last_held_key == held_key
-      and g.last_active_fluid == fluid_key
-      and g.last_drag_key == d_key then
+      and g.last_active_fluid == fluid_key then
       axis_filter = {
         tx = math.floor(changed_pos.x or changed_pos[1]),
         ty = math.floor(changed_pos.y or changed_pos[2]),
@@ -1058,7 +884,7 @@ function M.refresh_for_player(player, exclude_entity, changed_pos)
   end
 
   local scan_center = axis_filter and g.anchor or ppos
-  local specs = M.build_dummy_specs(surface, scan_center, held, search_rad, exclude_entity, recent_set, active_fluid, drag_state, axis_filter)
+  local specs = M.build_dummy_specs(surface, scan_center, held, search_rad, exclude_entity, recent_set, active_fluid, axis_filter)
 
   local desired = {}
   for _, s in ipairs(specs) do
@@ -1134,9 +960,9 @@ function M.refresh_for_player(player, exclude_entity, changed_pos)
   g.dummy_surface_index = surface.index
   g.dummy_force_index = force_idx
   g.last_search_rad = search_rad
+  g.last_held_reach = held.reach
   g.last_held_key = held_key
   g.last_active_fluid = fluid_key
-  g.last_drag_key = d_key
   if not axis_filter then
     g.anchor = {
       x = ppos.x,
@@ -1146,17 +972,92 @@ function M.refresh_for_player(player, exclude_entity, changed_pos)
   end
 end
 
+local function is_pos_in_player_range(g, changed_pos)
+  if not (changed_pos and g and g.anchor) then
+    return true
+  end
+  local cx = changed_pos.x or changed_pos[1]
+  local cy = changed_pos.y or changed_pos[2]
+  if not (cx and cy) then
+    return true
+  end
+  local margin = (g.last_search_rad or M.DEFAULT_SEARCH_RADIUS) + 2 * (g.last_held_reach or 30) + 2
+  return abs(cx - g.anchor.x) <= margin and abs(cy - g.anchor.y) <= margin
+end
+
 function M.refresh_on_surface(surface, exclude_entity, changed_pos)
   if not (storage.guides and surface and surface.valid) then return end
   local sidx = surface.index
   for pid, g in pairs(storage.guides) do
-    if g.anchor and g.anchor.surface_index == sidx then
+    if g.anchor and g.anchor.surface_index == sidx and is_pos_in_player_range(g, changed_pos) then
       local p = game.get_player(pid)
       if p and p.valid then
         M.refresh_for_player(p, exclude_entity, changed_pos)
       else
         M.clear(pid)
       end
+    end
+  end
+end
+
+function M.schedule_refresh_for_player(player_index, changed_pos)
+  if not player_index then return end
+  storage.pending_guide_refresh = storage.pending_guide_refresh or {}
+  local existing = storage.pending_guide_refresh[player_index]
+  if not changed_pos then
+    storage.pending_guide_refresh[player_index] = { full = true }
+    return
+  end
+  local px = changed_pos.x or changed_pos[1]
+  local py = changed_pos.y or changed_pos[2]
+  if not (px and py) then
+    storage.pending_guide_refresh[player_index] = { full = true }
+    return
+  end
+  local tx = floor(px)
+  local ty = floor(py)
+  if not existing then
+    storage.pending_guide_refresh[player_index] = {
+      full = false,
+      tx = tx,
+      ty = ty,
+      pos = { x = tx + 0.5, y = ty + 0.5 },
+    }
+  elseif not existing.full then
+    if existing.tx ~= tx or existing.ty ~= ty then
+      existing.full = true
+      existing.pos = nil
+    end
+  end
+end
+
+function M.schedule_refresh_on_surface(surface, changed_pos)
+  if not (storage.guides and surface and surface.valid) then return false end
+  local sidx = surface.index
+  local any_scheduled = false
+  for pid, g in pairs(storage.guides) do
+    if g.anchor and g.anchor.surface_index == sidx and is_pos_in_player_range(g, changed_pos) then
+      M.schedule_refresh_for_player(pid, changed_pos)
+      any_scheduled = true
+    end
+  end
+  return any_scheduled
+end
+
+function M.has_pending_refreshes()
+  return storage.pending_guide_refresh ~= nil and next(storage.pending_guide_refresh) ~= nil
+end
+
+function M.flush_scheduled_refreshes()
+  local pending = storage.pending_guide_refresh
+  if not pending then return end
+  storage.pending_guide_refresh = nil
+  for pid, entry in pairs(pending) do
+    local p = game.get_player(pid)
+    if p and p.valid then
+      M.refresh_for_player(p, nil, entry.full and nil or entry.pos)
+    else
+      M.clear(pid)
     end
   end
 end

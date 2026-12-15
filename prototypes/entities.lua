@@ -82,6 +82,7 @@ local function make_guide_entity(gname, base_ptg, reach, volume, order_str, guid
   guide.fast_replaceable_group = nil
   guide.factoriopedia_alternative = nil
   guide.deconstruction_alternative = nil
+  guide.subgroup = "other"
   guide.corpse = nil
   guide.dying_explosion = nil
   guide.collision_box = { { -0.1, -0.1 }, { 0.1, 0.1 } }
@@ -158,25 +159,44 @@ local function make_cursor_tank(base_tank, base_ptg, tier, kind, local_mask, ug_
   return t
 end
 
-local function make_chiral_gtu_furnace(base_ptg, tier, mask, reach, icons, ug_cat, tier_cat, name, cost, next_upgrade, user_item)
+local function variant_localised_name(kind, tier_id, mask)
+  local kind_loc_key = (kind == "gtu") and "entity-name.cfh-gtu" or "entity-name.cfh-utu"
+  return {
+    "entity-name.cfh-variant",
+    { kind_loc_key, { "cfh-tier." .. tier_id } },
+    { "cfh-mask." .. kind .. "-" .. tostring(mask) },
+  }
+end
+
+local function make_chiral_gtu_furnace(base_ptg, tier, mask, reach, icons, ug_cat, tier_cat, name, cost, user_item)
   local covers = base_ptg.fluid_box and base_ptg.fluid_box.pipe_covers
+  local auto_name = shared.auto_name(tier.id, "gtu")
   return {
     type = "furnace",
     name = name,
     icons = util.table.deepcopy(icons),
-    localised_name = { "", { "entity-name.cfh-gtu", { "cfh-tier." .. tier.id } } },
+    localised_name = variant_localised_name("gtu", tier.id, mask),
     localised_description = { "entity-description.cfh-gtu", tostring(reach) },
     icon_draw_specification = util.table.deepcopy(CFH_ICON_DRAW_SPEC),
-    flags = { "placeable-neutral", "player-creation", "not-in-made-in", "no-automated-item-insertion", "no-automated-item-removal" },
+    flags = {
+      "placeable-neutral",
+      "player-creation",
+      "not-in-made-in",
+      "no-automated-item-insertion",
+      "no-automated-item-removal",
+      "not-upgradable",
+    },
     hidden = true,
     hidden_in_factoriopedia = true,
-    factoriopedia_alternative = shared.auto_name(tier.id, "gtu"),
+    factoriopedia_alternative = auto_name,
+    deconstruction_alternative = auto_name,
+    subgroup = "other",
     max_health = tier.max_health,
     corpse = "pipe-remnants",
     dying_explosion = "pipe-explosion",
     resistances = base_ptg.resistances and util.table.deepcopy(base_ptg.resistances) or nil,
     fast_replaceable_group = "pipe",
-    next_upgrade = next_upgrade,
+    next_upgrade = nil,
     allow_copy_paste = true,
     collision_box = { { -0.29, -0.29 }, { 0.29, 0.29 } },
     selection_box = { { -0.5, -0.5 }, { 0.5, 0.5 } },
@@ -243,27 +263,29 @@ local function make_connector_variants(tier, next_tier)
       e.localised_name = { "", { kind_loc_key, { tier_loc_key } } }
       e.localised_description = { (kind == "gtu") and "entity-description.cfh-gtu" or "entity-description.cfh-utu", tostring(reach) }
       e.icon_draw_specification = util.table.deepcopy(CFH_ICON_DRAW_SPEC)
-      e.flags = { "placeable-neutral", "player-creation" }
+      e.flags = { "placeable-neutral", "player-creation", "not-upgradable" }
       e.max_health = tier.max_health
       e.fast_replaceable_group = "pipe"
       e.next_upgrade = nil
       e.factoriopedia_alternative = nil
+      e.deconstruction_alternative = nil
+      e.subgroup = nil
+      e.order = nil
       e.minable = { mining_time = 0.2, result = user_item, count = 1 }
       e.placeable_by = { { item = user_item, count = 1 } }
       e.collision_box = { { -0.29, -0.29 }, { 0.29, 0.29 } }
       e.selection_box = { { -0.5, -0.5 }, { 0.5, 0.5 } }
-      if shared.IS_NULLIUS then
-        e.order = tier_order_prefix .. "-" .. kind
-      end
       table.insert(entities, e)
     end
 
     -- 2. Masks 0..15 real, preview, and cursor items
+    local auto_name = shared.auto_name(tier.id, kind)
     for mask = 0, 15 do
       local ename = shared.entity_name(tier.id, kind, mask)
       local pname = shared.preview_name(tier.id, kind, mask)
       local cname = shared.cursor_item_name(tier.id, kind, mask)
       local cost = shared.item_cost(kind, mask)
+      local var_loc_name = variant_localised_name(kind, tier.id, mask)
 
       -- Real entity
       local real = util.table.deepcopy(base_ptg)
@@ -271,14 +293,17 @@ local function make_connector_variants(tier, next_tier)
       real.icons = util.table.deepcopy(icons)
       real.icon = nil
       real.icon_size = nil
-      real.localised_name = { "", { kind_loc_key, { tier_loc_key } } }
+      real.localised_name = var_loc_name
       real.localised_description = { (kind == "gtu") and "entity-description.cfh-gtu" or "entity-description.cfh-utu", tostring(reach) }
       real.icon_draw_specification = util.table.deepcopy(CFH_ICON_DRAW_SPEC)
       real.flags = { "placeable-neutral", "player-creation", "not-in-made-in" }
       real.hidden_in_factoriopedia = true
       real.max_health = tier.max_health
       real.fast_replaceable_group = "pipe"
-      real.factoriopedia_alternative = shared.auto_name(tier.id, kind)
+      real.factoriopedia_alternative = auto_name
+      real.deconstruction_alternative = auto_name
+      real.subgroup = "other"
+      real.order = string.format("cfh-%s-%s-m%02d", tier.id, (kind == "utu") and "a-utu" or "b-gtu", mask)
       real.collision_box = { { -0.29, -0.29 }, { 0.29, 0.29 } }
       real.selection_box = { { -0.5, -0.5 }, { 0.5, 0.5 } }
       real.pictures = sprites.make_connector_pictures(tier, kind, mask, base_ptg and base_ptg.pictures)
@@ -304,40 +329,34 @@ local function make_connector_variants(tier, next_tier)
       else
         real.next_upgrade = nil
       end
-      if shared.IS_NULLIUS then
-        real.order = tier_order_prefix .. "-" .. kind .. "-m" .. tostring(mask)
-      end
       table.insert(entities, real)
 
       -- Preview entity (furnace with use_mirroring for chiral GTUs; storage-tank otherwise)
       -- and Blueprint proxy entity (furnace with use_mirroring for chiral GTUs).
       if kind == "gtu" and shared.is_chiral_gtu_mask(mask) then
-        local prev = make_chiral_gtu_furnace(base_ptg, tier, mask, reach, icons, guide_cat, tier_cat, pname, cost, nil, user_item)
-        if shared.IS_NULLIUS then
-          prev.order = tier_order_prefix .. "-" .. kind .. "-p" .. tostring(mask)
-        end
+        local prev = make_chiral_gtu_furnace(base_ptg, tier, mask, reach, icons, guide_cat, tier_cat, pname, cost, user_item)
+        prev.order = string.format("cfh-z-prev-%s-%s-m%02d", tier.id, kind, mask)
         table.insert(entities, prev)
 
         local bp_name = shared.bp_entity_name(tier.id, mask)
-        local bp_next = next_tier and shared.bp_entity_name(next_tier.id, mask) or nil
-        local bp_ent = make_chiral_gtu_furnace(base_ptg, tier, mask, reach, icons, tier_cat, tier_cat, bp_name, cost, bp_next, user_item)
-        if shared.IS_NULLIUS then
-          bp_ent.order = tier_order_prefix .. "-" .. kind .. "-bp" .. tostring(mask)
-        end
+        local bp_ent = make_chiral_gtu_furnace(base_ptg, tier, mask, reach, icons, tier_cat, tier_cat, bp_name, cost, user_item)
+        bp_ent.order = string.format("cfh-z-bp-%s-gtu-m%02d", tier.id, mask)
         table.insert(entities, bp_ent)
       else
         local prev = make_cursor_tank(base_tank, base_ptg, tier, kind, mask, mask, reach, icons, guide_cat, tier_cat)
         prev.name = pname
-        prev.localised_name = { "", { kind_loc_key, { tier_loc_key } } }
+        prev.localised_name = var_loc_name
         prev.localised_description = { (kind == "gtu") and "entity-description.cfh-gtu" or "entity-description.cfh-utu", tostring(reach) }
-        prev.flags = { "placeable-neutral", "player-creation", "not-in-made-in" }
+        prev.flags = { "placeable-neutral", "player-creation", "not-in-made-in", "not-upgradable" }
+        prev.next_upgrade = nil
         prev.hidden = true
         prev.hidden_in_factoriopedia = true
+        prev.factoriopedia_alternative = auto_name
+        prev.deconstruction_alternative = auto_name
+        prev.subgroup = "other"
+        prev.order = string.format("cfh-z-prev-%s-%s-m%02d", tier.id, kind, mask)
         prev.placeable_by = { { item = user_item, count = cost } }
         prev.minable = { mining_time = 0.2, result = user_item, count = cost }
-        if shared.IS_NULLIUS then
-          prev.order = tier_order_prefix .. "-" .. kind .. "-p" .. tostring(mask)
-        end
         table.insert(entities, prev)
       end
 
@@ -346,11 +365,12 @@ local function make_connector_variants(tier, next_tier)
         type = "item",
         name = cname,
         icons = util.table.deepcopy(icons),
+        localised_name = var_loc_name,
         hidden = true,
         hidden_in_factoriopedia = true,
         flags = { "only-in-cursor", "not-stackable", "spawnable" },
-        subgroup = shared.IS_NULLIUS and "pipes" or "energy-pipe-distribution",
-        order = (shared.IS_NULLIUS and (tier_order_prefix .. "-z-" .. kind .. "-" .. mask) or ("z-cfh-" .. tier.id .. "-" .. kind .. "-" .. mask)),
+        subgroup = "other",
+        order = string.format("cfh-z-cur-%s-%s-m%02d", tier.id, kind, mask),
         place_result = pname,
         stack_size = 1,
       }
@@ -459,6 +479,7 @@ local function create_hidden_pump_gauge(gauge_name, is_input, reach, order_str, 
   base_tank.selection_priority = 1
   base_tank.hidden = true
   base_tank.hidden_in_factoriopedia = true
+  base_tank.subgroup = "other"
   base_tank.minable = nil
   base_tank.placeable_by = nil
   base_tank.max_health = 500
@@ -509,10 +530,13 @@ local function make_flow_control_cursor_tank(opts)
   base_tank.localised_name = opts.localised_name
   base_tank.localised_description = opts.localised_description
   base_tank.icon_draw_specification = util.table.deepcopy(CFH_ICON_DRAW_SPEC)
-  base_tank.flags = { "placeable-neutral", "player-creation" }
+  base_tank.flags = { "placeable-neutral", "player-creation", "not-upgradable" }
   base_tank.hidden = true
   base_tank.hidden_in_factoriopedia = true
   base_tank.factoriopedia_alternative = opts.real_name
+  base_tank.deconstruction_alternative = opts.real_name
+  base_tank.subgroup = "other"
+  base_tank.order = "cfh-z-auto-" .. opts.real_name
   base_tank.minable = { mining_time = 0.2, result = opts.real_name, count = 1 }
   base_tank.placeable_by = { { item = opts.real_name, count = 1 } }
   base_tank.max_health = opts.max_health
@@ -540,9 +564,6 @@ local function make_flow_control_cursor_tank(opts)
     volume = opts.volume or 200,
     pipe_connections = build_pipe_connections("utu", 5, opts.distance, opts.guide_cat or "cfh-guide"),
   }
-  if opts.order then
-    base_tank.order = opts.order .. "-auto"
-  end
   return base_tank
 end
 
@@ -575,9 +596,8 @@ local function make_ug_pump(cfg)
     p.glass_pictures = nil
     p.wagon_connection_graphics = nil
     p.circuit_wire_max_distance = default_circuit_wire_max_distance
-    if cfg.order then
-      p.order = cfg.order
-    end
+    p.subgroup = nil
+    p.order = nil
     return p
   end
 
@@ -625,10 +645,14 @@ local function make_ug_pump(cfg)
   if has_cv then
     local cv_name = cfg.name .. "-cv"
     local p_cv = build_pump_base(cv_name)
+    p_cv.flags = { "placeable-neutral", "player-creation", "not-upgradable" }
     p_cv.hidden = true
     p_cv.hidden_in_factoriopedia = true
     p_cv.factoriopedia_alternative = cfg.name
-    p_cv.next_upgrade = cfg.next_upgrade and (cfg.next_upgrade .. "-cv") or nil
+    p_cv.deconstruction_alternative = cfg.name
+    p_cv.subgroup = "other"
+    p_cv.order = "cfh-z-cv-" .. cfg.name
+    p_cv.next_upgrade = nil
     p_cv.additional_pastable_entities = { cfg.name }
     p.additional_pastable_entities = { cv_name }
     p_cv.fluid_box = {
@@ -709,9 +733,6 @@ if shared.HAS_UG_VALVE then
       pipe_connections = { valve_pc_in, valve_pc_out },
     },
   }
-  if shared.IS_NULLIUS then
-    valve.order = "nullius-dg"
-  end
   local valve_auto = make_flow_control_cursor_tank({
     auto_name = shared.VALVE_NAME .. "-auto",
     real_name = shared.VALVE_NAME,

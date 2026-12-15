@@ -83,6 +83,7 @@ if shared.IS_NULLIUS then
     local gtu_item = shared.user_item_name(tier.id, "gtu")
     local utu_item = shared.user_item_name(tier.id, "utu")
     local tech_order = tier.order
+    local item_order = tier.item_order
 
     table.insert(items, {
       type = "item",
@@ -98,7 +99,7 @@ if shared.IS_NULLIUS then
         },
       },
       subgroup = "pipes",
-      order = tech_order .. "a",
+      order = item_order .. "b",
       place_result = shared.auto_name(tier.id, "gtu"),
       stack_size = 50,
     })
@@ -117,7 +118,7 @@ if shared.IS_NULLIUS then
         },
       },
       subgroup = "pipes",
-      order = tech_order .. "b",
+      order = item_order .. "a",
       place_result = shared.auto_name(tier.id, "utu"),
       stack_size = 50,
     })
@@ -130,7 +131,7 @@ if shared.IS_NULLIUS then
       energy_required = 1.5,
       ingredients = spec.gtu,
       results = { { type = "item", name = gtu_item, amount = 1 } },
-      order = tech_order .. "a",
+      order = item_order .. "b",
     })
 
     table.insert(recipes, {
@@ -141,7 +142,7 @@ if shared.IS_NULLIUS then
       energy_required = 2.0,
       ingredients = spec.utu,
       results = { { type = "item", name = utu_item, amount = 1 } },
-      order = tech_order .. "b",
+      order = item_order .. "a",
     })
 
     local effects = {
@@ -188,7 +189,7 @@ if shared.IS_NULLIUS then
     localised_name = { "entity-name.cfh-ug-small-pump-t", "1" },
     localised_description = { "entity-description.cfh-ug-pump", tostring(shared.PUMP_NAMES["cfh-ug-small-pump-1"].distance) },
     subgroup = "pumping",
-    order = "nullius-dp",
+    order = "nullius-cd",
     place_result = "cfh-ug-small-pump-1-auto",
     stack_size = 20,
   })
@@ -203,7 +204,7 @@ if shared.IS_NULLIUS then
       { type = "item", name = "nullius-underground-pipe-2", amount = 2 },
     },
     results = { { type = "item", name = "cfh-ug-small-pump-1", amount = 1 } },
-    order = "nullius-dp",
+    order = "nullius-cd",
   })
 
   local pump2_plate = { r = 0.92, g = 0.88, b = 0.72, a = 1 }
@@ -215,7 +216,7 @@ if shared.IS_NULLIUS then
     localised_name = { "entity-name.cfh-ug-small-pump-t", "2" },
     localised_description = { "entity-description.cfh-ug-pump", tostring(shared.PUMP_NAMES["cfh-ug-small-pump-2"].distance) },
     subgroup = "pumping",
-    order = "nullius-fq",
+    order = "nullius-ce",
     place_result = "cfh-ug-small-pump-2-auto",
     stack_size = 20,
   })
@@ -231,7 +232,7 @@ if shared.IS_NULLIUS then
       { type = "item", name = "nullius-underground-pipe-4", amount = 2 },
     },
     results = { { type = "item", name = "cfh-ug-small-pump-2", amount = 1 } },
-    order = "nullius-fq",
+    order = "nullius-ce",
   })
 
 else
@@ -299,7 +300,7 @@ else
         },
       },
       subgroup = "energy-pipe-distribution",
-      order = "b[pipe]-c[cfh-" .. tier.id .. "-a]",
+      order = tier.item_order .. "-b",
       place_result = shared.auto_name(tier.id, "gtu"),
       stack_size = 50,
     })
@@ -318,7 +319,7 @@ else
         },
       },
       subgroup = "energy-pipe-distribution",
-      order = "b[pipe]-c[cfh-" .. tier.id .. "-b]",
+      order = tier.item_order .. "-a",
       place_result = shared.auto_name(tier.id, "utu"),
       stack_size = 50,
     })

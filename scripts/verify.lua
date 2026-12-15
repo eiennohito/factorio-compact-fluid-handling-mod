@@ -4,7 +4,6 @@
 local shared = require("shared")
 local core = require("scripts.core")
 local guides = require("scripts.guides")
-local drag = require("scripts.drag")
 
 local M = {}
 
@@ -48,16 +47,13 @@ local function count_connected_underground(entity)
 end
 
 local function make_test_actor(surface)
-  local real_p = game.get_player(1)
-  if real_p and real_p.valid then
-    return real_p, false
-  end
   local inv = game.create_inventory(40)
   local cursor_inv = game.create_inventory(1)
   local actor
   actor = {
     valid = true,
-    index = 1,
+    index = -1,
+    admin = true,
     cheat_mode = false,
     controller_type = defines.controllers.god,
     surface = surface,
@@ -65,6 +61,7 @@ local function make_test_actor(surface)
     force = game.forces.player,
     cursor_stack = cursor_inv[1],
     cursor_ghost = nil,
+    selected = nil,
     _last_flying_text = nil,
     is_cursor_blueprint = function() return false end,
     get_main_inventory = function() return inv end,
@@ -162,13 +159,14 @@ function M.run_all()
         old_local_mask = ex_info.is_auto and ((ex_info.kind == "gtu") and shared.DEFAULT_GTU_LOCAL_MASK or shared.DEFAULT_UTU_LOCAL_MASK) or ex_info.mask,
         old_cost = is_gh and 0 or (ex_info.is_auto and 1 or shared.item_cost(ex_info.kind, wmask)),
         health_ratio = core.get_health_ratio(ex),
+        quality = core.entity_quality(ex),
         was_ghost = is_gh,
         tick = game.tick,
       }
       -- Simulate C++ fast_replace inventory exchange for real entities (ghosts refund 0)
       if (not is_gh) and not core.player_has_free_build(player) then
         local old_item = shared.user_item_name(ex_info.tier, ex_info.kind)
-        core.adjust_player_item(player, old_item, snap_replaced.old_cost)
+        core.adjust_player_item(player, old_item, snap_replaced.old_cost, snap_replaced.quality)
       end
     end
 
@@ -1789,8 +1787,11 @@ function M.run_all()
     local d_s2_fa = specs_for(fa_specs, s2.position)
     local d_sb_fa = specs_for(fa_specs, s_b.position)
     local fa_filter_ok = (d_s1_fa[D.east] == 7) and (d_s2_fa[D.west] == 7) and (d_sb_fa[D.south] == shared.tier_distance(t1_id, "gtu"))
+    if s1 and s1.valid then s1.destroy() end
+    if s2 and s2.valid then s2.destroy() end
+    if s_b and s_b.valid then s_b.destroy() end
 
-    -- Dry UTU placed on s1<->s2 (x=44.5, y=275.5) while s_b is NOT connected North: wait, test dry UTU away from s_b at y=282.5 first!
+    -- Dry UTU placed on m1<->m2 (away from s_b) must not split m1<->m2
     local m1 = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 2), position = { 40.5, 285.5 }, direction = D.north, force = "player" })
     local m2 = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 8), position = { 48.5, 285.5 }, direction = D.north, force = "player" })
     m1.add_fluid(1, { name = FLUID_A, amount = 50 })
@@ -2775,493 +2776,7 @@ function M.run_all()
     ))
   end
 
-  -- V35: UTU drag-to-place in a line (max-reach I-chains, obstacle hop, pass-under, sideways bus guard, 90-deg turn, ghosts)
-  do
-    local inv = player.get_main_inventory()
-    local utu_item = shared.user_item_name(t1_id, "utu")
-    local utu_reach = shared.tier_distance(t1_id, "utu")
-    local utu_auto_name = shared.auto_name(t1_id, "utu")
-
-    local function sim_drag_step(pos, cursor_dir, is_moving, is_ghost)
-      local auto_ent
-      if is_ghost then
-        auto_ent = surface.create_entity({
-          name = "entity-ghost",
-          inner_name = utu_auto_name,
-          position = pos,
-          direction = cursor_dir,
-          force = "player",
-        })
-      else
-        if not core.player_has_free_build(player) then
-          core.adjust_player_item(player, utu_item, -1)
-        end
-        auto_ent = surface.create_entity({
-          name = utu_auto_name,
-          position = pos,
-          direction = cursor_dir,
-          force = "player",
-        })
-      end
-      local auto_info = shared.parse_entity_name(utu_auto_name)
-      local suppress_drag_restart = false
-      if is_moving then
-        local handled, d_ent, _, sup = drag.handle_drag_build(auto_ent, player, auto_info, cursor_dir)
-        suppress_drag_restart = (sup == true)
-        if handled then
-          return d_ent
-        end
-      end
-      local final_e, lfluid = core.apply_on_built(auto_ent, player, { tier = t1_id, kind = "utu", is_auto = true, user_item = utu_item }, nil, nil, nil)
-      if final_e and final_e.valid then
-        if not suppress_drag_restart then
-          drag.start_session(player, final_e, auto_info, cursor_dir, lfluid)
-        end
-      else
-        drag.clear(player.index)
-      end
-      return final_e
-    end
-
-    -- 1. Straight max-reach line drag: x = 0.5 .. (2 * utu_reach + 5.5) along y = 480.5 with D.east
-    inv.clear()
-    player.cursor_stack.clear()
-    inv.insert({ name = utu_item, count = 40 })
-    drag.clear(player.index)
-    local line1_end = 2 * utu_reach + 5
-    sim_drag_step({ 0.5, 480.5 }, D.east, false, false)
-    for x = 1, line1_end do
-      sim_drag_step({ x + 0.5, 480.5 }, D.east, true, false)
-    end
-    drag.clear(player.index)
-
-    local e0 = core.find_connector_at(surface, { 0.5, 480.5 })
-    local e1 = core.find_connector_at(surface, { utu_reach + 0.5, 480.5 })
-    local e2 = core.find_connector_at(surface, { 2 * utu_reach + 0.5, 480.5 })
-    local e3 = core.find_connector_at(surface, { line1_end + 0.5, 480.5 })
-    local l_inv = core.count_player_item(player, utu_item)
-    local mid_strays = 0
-    for x = 1, line1_end - 1 do
-      if x ~= utu_reach and x ~= 2 * utu_reach and core.find_connector_at(surface, { x + 0.5, 480.5 }) then
-        mid_strays = mid_strays + 1
-      end
-    end
-    local s0 = e0 and e0.valid and e0.get_fluid_segment_id(1) or nil
-    local line1_ok = e0 and e1 and e2 and e3
-      and (core.get_connector_world_mask(e0) == 2)
-      and (core.get_connector_world_mask(e1) == 10)
-      and (core.get_connector_world_mask(e2) == 10)
-      and (core.get_connector_world_mask(e3) == 8)
-      and (mid_strays == 0)
-      and (s0 ~= nil) and (e1.get_fluid_segment_id(1) == s0) and (e2.get_fluid_segment_id(1) == s0) and (e3.get_fluid_segment_id(1) == s0)
-      and (l_inv == 36)
-
-    -- 2. Obstacle hop: wall/pipe occupying x = utu_reach on y = 505.5
-    inv.clear()
-    player.cursor_stack.clear()
-    inv.insert({ name = utu_item, count = 20 })
-    drag.clear(player.index)
-    local obs = prototypes.entity["stone-wall"] and "stone-wall" or "pipe"
-    surface.create_entity({ name = obs, position = { utu_reach + 0.5, 505.5 }, force = "player" })
-    sim_drag_step({ 0.5, 505.5 }, D.east, false, false)
-    for x = 1, utu_reach + 4 do
-      if x ~= utu_reach then
-        sim_drag_step({ x + 0.5, 505.5 }, D.east, true, false)
-      end
-    end
-    drag.clear(player.index)
-    local h0 = core.find_connector_at(surface, { 0.5, 505.5 })
-    local hm = core.find_connector_at(surface, { utu_reach - 0.5, 505.5 })
-    local he = core.find_connector_at(surface, { utu_reach + 4.5, 505.5 })
-    local h_inv = core.count_player_item(player, utu_item)
-    local hop_ok = h0 and hm and he
-      and (core.get_connector_world_mask(h0) == 2)
-      and (core.get_connector_world_mask(hm) == 10)
-      and (core.get_connector_world_mask(he) == 8)
-      and (h0.get_fluid_segment_id(1) == he.get_fluid_segment_id(1))
-      and (h_inv == 17)
-
-    -- 3. Perpendicular pass-under: N-S UTU at (utu_reach + 3.5, 530.5), drag E-W across x = 0..utu_reach+7
-    inv.clear()
-    player.cursor_stack.clear()
-    inv.insert({ name = utu_item, count = 20 })
-    drag.clear(player.index)
-    local perp = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 5), position = { utu_reach + 3.5, 530.5 }, direction = D.north, force = "player" })
-    sim_drag_step({ 0.5, 530.5 }, D.east, false, false)
-    for x = 1, utu_reach + 7 do
-      if x ~= utu_reach + 3 then
-        sim_drag_step({ x + 0.5, 530.5 }, D.east, true, false)
-      end
-    end
-    drag.clear(player.index)
-    local pu0 = core.find_connector_at(surface, { 0.5, 530.5 })
-    local pu_mid = core.find_connector_at(surface, { utu_reach + 0.5, 530.5 })
-    local pu1 = core.find_connector_at(surface, { utu_reach + 7.5, 530.5 })
-    local pass_strays = 0
-    for x = 1, utu_reach + 6 do
-      if x ~= utu_reach and x ~= utu_reach + 3 and core.find_connector_at(surface, { x + 0.5, 530.5 }) then
-        pass_strays = pass_strays + 1
-      end
-    end
-    local p_inv = core.count_player_item(player, utu_item)
-    local pass_ok = perp and perp.valid and (core.get_connector_world_mask(perp) == 5)
-      and pu0 and pu_mid and pu1
-      and (core.get_connector_world_mask(pu0) == 2)
-      and (core.get_connector_world_mask(pu_mid) == 10)
-      and (core.get_connector_world_mask(pu1) == 8)
-      and (pass_strays == 0)
-      and (pu0.get_fluid_segment_id(1) == pu_mid.get_fluid_segment_id(1))
-      and (pu0.get_fluid_segment_id(1) == pu1.get_fluid_segment_id(1))
-      and (pu0.get_fluid_segment_id(1) ~= perp.get_fluid_segment_id(1))
-      and (p_inv == 17)
-
-    -- 4. Automatic parallel bus detection: 4 parallel N-S ports at y=551.5, drag E across y=555.5 keeps all 4 perpendicular without R gating
-    inv.clear()
-    player.cursor_stack.clear()
-    inv.insert({ name = utu_item, count = 20 })
-    drag.clear(player.index)
-    for x = 0, 3 do
-      surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 4), position = { x + 0.5, 551.5 }, direction = D.north, force = "player" })
-    end
-    sim_drag_step({ 0.5, 555.5 }, D.east, false, false)
-    for x = 1, 3 do
-      sim_drag_step({ x + 0.5, 555.5 }, D.east, true, false)
-    end
-    drag.clear(player.index)
-    local bus_cnt = 0
-    local bus_masks = {}
-    for x = 0, 3 do
-      local bu = core.find_connector_at(surface, { x + 0.5, 555.5 })
-      local wm = (bu and bu.valid) and core.get_connector_world_mask(bu) or -1
-      bus_masks[#bus_masks + 1] = tostring(wm)
-      if bu and bu.valid and shared.has_bit(wm, 1) then
-        bus_cnt = bus_cnt + 1
-      end
-    end
-    local bus_ok = (bus_cnt == 4)
-
-    -- 5. 90-degree corner turn: drag E (0..4, y=580.5) then S (4, y=581.5..584.5)
-    inv.clear()
-    player.cursor_stack.clear()
-    inv.insert({ name = utu_item, count = 20 })
-    drag.clear(player.index)
-    sim_drag_step({ 0.5, 580.5 }, D.east, false, false)
-    for x = 1, 4 do
-      sim_drag_step({ x + 0.5, 580.5 }, D.east, true, false)
-    end
-    for y = 581, 584 do
-      sim_drag_step({ 4.5, y + 0.5 }, D.east, true, false)
-    end
-    drag.clear(player.index)
-    local c_start = core.find_connector_at(surface, { 0.5, 580.5 })
-    local c_turn  = core.find_connector_at(surface, { 4.5, 580.5 })
-    local c_end   = core.find_connector_at(surface, { 4.5, 584.5 })
-    local c_inv = core.count_player_item(player, utu_item)
-    local corner_ok = c_start and c_turn and c_end
-      and (core.get_connector_world_mask(c_start) == 2)
-      and (core.get_connector_world_mask(c_turn) == 12)
-      and (core.get_connector_world_mask(c_end) == 1)
-      and (c_start.get_fluid_segment_id(1) == c_end.get_fluid_segment_id(1))
-      and (c_inv == 17)
-
-    -- 6. Shift+LMB ghost drag across utu_reach + 4 tiles -> 0 items consumed, ghosts at 0, utu_reach, utu_reach + 4
-    inv.clear()
-    player.cursor_stack.clear()
-    inv.insert({ name = utu_item, count = 10 })
-    drag.clear(player.index)
-    sim_drag_step({ 0.5, 608.5 }, D.east, false, true)
-    for x = 1, utu_reach + 4 do
-      sim_drag_step({ x + 0.5, 608.5 }, D.east, true, true)
-    end
-    drag.clear(player.index)
-    local g0 = core.find_connector_at(surface, { 0.5, 608.5 })
-    local g1 = core.find_connector_at(surface, { utu_reach + 0.5, 608.5 })
-    local g2 = core.find_connector_at(surface, { utu_reach + 4.5, 608.5 })
-    local g_stray = 0
-    for x = 1, utu_reach + 3 do
-      if x ~= utu_reach and core.find_connector_at(surface, { x + 0.5, 608.5 }) then
-        g_stray = g_stray + 1
-      end
-    end
-    local g_inv = core.count_player_item(player, utu_item)
-    local ghost_drag_ok = g0 and g1 and g2
-      and core.is_ghost(g0) and core.is_ghost(g1) and core.is_ghost(g2)
-      and (core.get_connector_world_mask(g0) == 2)
-      and (core.get_connector_world_mask(g1) == 10)
-      and (core.get_connector_world_mask(g2) == 8)
-      and (g_stray == 0)
-      and (g_inv == 10)
-
-    -- 7. Drag starting with created_by_moving=true (e.g. after dragging off an obstacle) -> starts session and chains cleanly
-    inv.clear()
-    player.cursor_stack.clear()
-    inv.insert({ name = utu_item, count = 20 })
-    drag.clear(player.index)
-    local ms_end = utu_reach + 3
-    for x = 0, ms_end do
-      sim_drag_step({ x + 0.5, 750.5 }, D.east, true, false)
-    end
-    drag.clear(player.index)
-    local ms0 = core.find_connector_at(surface, { 0.5, 750.5 })
-    local ms1 = core.find_connector_at(surface, { utu_reach + 0.5, 750.5 })
-    local ms2 = core.find_connector_at(surface, { ms_end + 0.5, 750.5 })
-    local ms_strays = 0
-    for x = 1, ms_end - 1 do
-      if x ~= utu_reach and core.find_connector_at(surface, { x + 0.5, 750.5 }) then
-        ms_strays = ms_strays + 1
-      end
-    end
-    local ms_inv = core.count_player_item(player, utu_item)
-    local ms_ok = ms0 and ms1 and ms2
-      and (core.get_connector_world_mask(ms0) == 2)
-      and (core.get_connector_world_mask(ms1) == 10)
-      and (core.get_connector_world_mask(ms2) == 8)
-      and (ms_strays == 0)
-      and (ms_inv == 17)
-
-    -- 8. Small cursor stack (3 items across utu_reach + 1 tiles): refunds restore empty cursor_stack directly
-    inv.clear()
-    drag.clear(player.index)
-    local cs = player.cursor_stack
-    cs.set_stack({ name = utu_item, count = 3 })
-    local ss_end = utu_reach + 1
-    local ss_cursor_kept = true
-    for x = 0, ss_end do
-      if not (cs and cs.valid and cs.valid_for_read and cs.name == utu_item and cs.count >= 1) then
-        ss_cursor_kept = false
-        break
-      end
-      if cs.count > 1 then
-        cs.count = cs.count - 1
-      else
-        cs.clear()
-      end
-      local auto_ent = surface.create_entity({ name = utu_auto_name, position = { x + 0.5, 780.5 }, direction = D.east, force = "player" })
-      local auto_info = shared.parse_entity_name(utu_auto_name)
-      local handled, _, _, sup = false, nil, nil, false
-      if x > 0 then
-        handled, _, _, sup = drag.handle_drag_build(auto_ent, player, auto_info, D.east)
-      end
-      if not handled then
-        local final_e, lfluid = core.apply_on_built(auto_ent, player, { tier = t1_id, kind = "utu", is_auto = true, user_item = utu_item }, nil, nil, nil)
-        if final_e and final_e.valid and not sup then
-          drag.start_session(player, final_e, auto_info, D.east, lfluid)
-        end
-      end
-    end
-    local ss0 = core.find_connector_at(surface, { 0.5, 780.5 })
-    local ss1 = core.find_connector_at(surface, { utu_reach + 0.5, 780.5 })
-    local ss2 = core.find_connector_at(surface, { ss_end + 0.5, 780.5 })
-    local ss_strays = 0
-    for x = 1, ss_end - 1 do
-      if x ~= utu_reach and core.find_connector_at(surface, { x + 0.5, 780.5 }) then
-        ss_strays = ss_strays + 1
-      end
-    end
-    local small_stack_ok = ss_cursor_kept and ss0 and ss1 and ss2
-      and (core.get_connector_world_mask(ss0) == 2)
-      and (core.get_connector_world_mask(ss1) == 10)
-      and (core.get_connector_world_mask(ss2) == 8)
-      and (ss_strays == 0)
-      and (not cs.valid_for_read)
-      and (inv.get_item_count(utu_item) == 0)
-    cs.clear()
-    drag.clear(player.index)
-
-    -- 9. Tile-edge find_connector_at isolation (positive & negative coords)
-    local te_pos = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 0), position = { 0.5, 810.5 }, direction = D.north, force = "player" })
-    local te_neg = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 0), position = { -1.5, 810.5 }, direction = D.north, force = "player" })
-    local edge_ok = te_pos and te_neg
-      and (core.find_connector_at(surface, { 1.05, 810.5 }) == nil)
-      and (core.find_connector_at(surface, { 1.01, 810.5 }) == nil)
-      and (core.find_connector_at(surface, { -0.05, 810.5 }) == nil)
-      and (core.find_connector_at(surface, { -2.05, 810.5 }) == nil)
-      and (core.find_connector_at(surface, { 0.05, 810.5 }) == te_pos)
-      and (core.find_connector_at(surface, { 0.95, 810.5 }) == te_pos)
-      and (core.find_connector_at(surface, { -1.05, 810.5 }) == te_neg)
-      and (core.find_connector_at(surface, { -1.95, 810.5 }) == te_neg)
-
-    -- 10. drag.preserve_on_noop_replace on trail/anchor fast-replace & perpendicular pass-over
-    inv.clear()
-    cs.clear()
-    player.cursor_ghost = nil
-    inv.insert({ name = utu_item, count = 20 })
-    drag.clear(player.index)
-    local pr_perp = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 5), position = { 4.5, 830.5 }, direction = D.north, force = "player" })
-    sim_drag_step({ 0.5, 830.5 }, D.east, false, false)
-    sim_drag_step({ 1.5, 830.5 }, D.east, true, false)
-    local pr_trail_old = core.find_connector_at(surface, { 1.5, 830.5 })
-    local pr_trail_wmask = pr_trail_old and core.get_connector_world_mask(pr_trail_old) or 8
-    if not core.player_has_free_build(player) then
-      core.adjust_player_item(player, utu_item, shared.item_cost("utu", pr_trail_wmask) - 1)
-    end
-    local pr_trail_auto = surface.create_entity({
-      name = utu_auto_name,
-      position = { 1.5, 830.5 },
-      direction = D.east,
-      force = "player",
-      fast_replace = true,
-      spill = false,
-      create_build_effect_smoke = false,
-    })
-    local pr_trail_new = core.apply_on_built(pr_trail_auto, player, { tier = t1_id, kind = "utu", is_auto = true, user_item = utu_item }, {
-      tier = t1_id,
-      kind = "utu",
-      dir = D.north,
-      pos = { x = 1.5, y = 830.5 },
-      wmask = pr_trail_wmask,
-      old_local_mask = 0,
-      old_cost = shared.item_cost("utu", pr_trail_wmask),
-      health_ratio = 1,
-      was_ghost = false,
-      tick = game.tick,
-    }, nil, nil)
-    local pr_keep1 = drag.preserve_on_noop_replace(player.index, pr_trail_new, shared.parse_entity_name(utu_auto_name), false)
-    if not core.player_has_free_build(player) then
-      core.adjust_player_item(player, utu_item, shared.item_cost("utu", 5) - 1)
-    end
-    local pr_perp_auto = surface.create_entity({
-      name = utu_auto_name,
-      position = { 4.5, 830.5 },
-      direction = D.east,
-      force = "player",
-      fast_replace = true,
-      spill = false,
-      create_build_effect_smoke = false,
-    })
-    local pr_perp_new = core.apply_on_built(pr_perp_auto, player, { tier = t1_id, kind = "utu", is_auto = true, user_item = utu_item }, {
-      tier = t1_id,
-      kind = "utu",
-      dir = D.north,
-      pos = { x = 4.5, y = 830.5 },
-      wmask = 5,
-      old_local_mask = 5,
-      old_cost = 1,
-      health_ratio = 1,
-      was_ghost = false,
-      tick = game.tick,
-    }, nil, nil)
-    local pr_keep2 = drag.preserve_on_noop_replace(player.index, pr_perp_new, shared.parse_entity_name(utu_auto_name), false)
-    sim_drag_step({ 6.5, 830.5 }, D.east, true, false)
-    drag.clear(player.index)
-    local pr0 = core.find_connector_at(surface, { 0.5, 830.5 })
-    local pr_mid = core.find_connector_at(surface, { 1.5, 830.5 })
-    local pr_end = core.find_connector_at(surface, { 6.5, 830.5 })
-    local preserve_ok = pr_keep1 and pr_keep2 and pr_perp_new and pr_perp_new.valid
-      and pr0 and (pr_mid == nil) and pr_end
-      and (core.get_connector_world_mask(pr0) == 2)
-      and (core.get_connector_world_mask(pr_end) == 8)
-      and (core.get_connector_world_mask(pr_perp_new) == 5)
-
-    -- 11. Auto-ghost cursor fallback refund: cursor_ghost set when stack empties, refund restores cursor_stack
-    inv.clear()
-    cs.clear()
-    player.cursor_ghost = nil
-    drag.clear(player.index)
-    cs.set_stack({ name = utu_item, count = 3 })
-    local ag_end = utu_reach + 1
-    local ag_cursor_kept = true
-    for x = 0, ag_end do
-      if not (cs and cs.valid and cs.valid_for_read and cs.name == utu_item and cs.count >= 1) then
-        ag_cursor_kept = false
-        break
-      end
-      if cs.count > 1 then
-        cs.count = cs.count - 1
-      else
-        cs.clear()
-        player.cursor_ghost = utu_item
-      end
-      local auto_ent = surface.create_entity({ name = utu_auto_name, position = { x + 0.5, 850.5 }, direction = D.east, force = "player" })
-      local auto_info = shared.parse_entity_name(utu_auto_name)
-      local handled, _, _, sup = false, nil, nil, false
-      if x > 0 then
-        handled, _, _, sup = drag.handle_drag_build(auto_ent, player, auto_info, D.east)
-      end
-      if not handled then
-        local final_e, lfluid = core.apply_on_built(auto_ent, player, { tier = t1_id, kind = "utu", is_auto = true, user_item = utu_item }, nil, nil, nil)
-        if final_e and final_e.valid and not sup then
-          drag.start_session(player, final_e, auto_info, D.east, lfluid)
-        end
-      end
-    end
-    local ag0 = core.find_connector_at(surface, { 0.5, 850.5 })
-    local ag1 = core.find_connector_at(surface, { utu_reach + 0.5, 850.5 })
-    local ag2 = core.find_connector_at(surface, { ag_end + 0.5, 850.5 })
-    local ag_strays = 0
-    for x = 1, ag_end - 1 do
-      if x ~= utu_reach and core.find_connector_at(surface, { x + 0.5, 850.5 }) then
-        ag_strays = ag_strays + 1
-      end
-    end
-    local auto_ghost_ok = ag_cursor_kept and ag0 and ag1 and ag2
-      and (core.get_connector_world_mask(ag0) == 2)
-      and (core.get_connector_world_mask(ag1) == 10)
-      and (core.get_connector_world_mask(ag2) == 8)
-      and (ag_strays == 0)
-      and (not cs.valid_for_read)
-      and (inv.get_item_count(utu_item) == 0)
-    cs.clear()
-    player.cursor_ghost = nil
-    drag.clear(player.index)
-
-    local ok = line1_ok and hop_ok and pass_ok and bus_ok and corner_ok and ghost_drag_ok and ms_ok and small_stack_ok and edge_ok and preserve_ok and auto_ghost_ok
-    check("V35", ok, string.format(
-      "line=%s(%s,%s,%s,%s,tot=%d) hop=%s(%s,%s,%s,tot=%d) pass=%s(%s,%s,%s,stray=%d,tot=%d) bus=%s(cnt=%d,m=%s) corner=%s(%s,%s,%s,tot=%d) ghost=%s(%s,%s,%s,inv=%d) mstart=%s(%s,%s,%s,stray=%d,tot=%d) sstack=%s(kept=%s,m=%s,%s,%s,stray=%d,cs=%d,inv=%d) edge=%s preserve=%s aghost=%s(kept=%s,m=%s,%s,%s,stray=%d)",
-      tostring(line1_ok),
-      tostring(e0 and core.get_connector_world_mask(e0)),
-      tostring(e1 and core.get_connector_world_mask(e1)),
-      tostring(e2 and core.get_connector_world_mask(e2)),
-      tostring(e3 and core.get_connector_world_mask(e3)),
-      l_inv,
-      tostring(hop_ok),
-      tostring(h0 and core.get_connector_world_mask(h0)),
-      tostring(hm and core.get_connector_world_mask(hm)),
-      tostring(he and core.get_connector_world_mask(he)),
-      h_inv,
-      tostring(pass_ok),
-      tostring(pu0 and core.get_connector_world_mask(pu0)),
-      tostring(pu_mid and core.get_connector_world_mask(pu_mid)),
-      tostring(pu1 and core.get_connector_world_mask(pu1)),
-      pass_strays,
-      p_inv,
-      tostring(bus_ok), bus_cnt, table.concat(bus_masks, "/"),
-      tostring(corner_ok),
-      tostring(c_start and core.get_connector_world_mask(c_start)),
-      tostring(c_turn and core.get_connector_world_mask(c_turn)),
-      tostring(c_end and core.get_connector_world_mask(c_end)),
-      c_inv,
-      tostring(ghost_drag_ok),
-      tostring(g0 and core.get_connector_world_mask(g0)),
-      tostring(g1 and core.get_connector_world_mask(g1)),
-      tostring(g2 and core.get_connector_world_mask(g2)),
-      g_inv,
-      tostring(ms_ok),
-      tostring(ms0 and core.get_connector_world_mask(ms0)),
-      tostring(ms1 and core.get_connector_world_mask(ms1)),
-      tostring(ms2 and core.get_connector_world_mask(ms2)),
-      ms_strays,
-      ms_inv,
-      tostring(small_stack_ok),
-      tostring(ss_cursor_kept),
-      tostring(ss0 and core.get_connector_world_mask(ss0)),
-      tostring(ss1 and core.get_connector_world_mask(ss1)),
-      tostring(ss2 and core.get_connector_world_mask(ss2)),
-      ss_strays,
-      (cs and cs.valid and cs.valid_for_read) and cs.count or 0,
-      inv.get_item_count(utu_item),
-      tostring(edge_ok),
-      tostring(preserve_ok),
-      tostring(auto_ghost_ok),
-      tostring(ag_cursor_kept),
-      tostring(ag0 and core.get_connector_world_mask(ag0)),
-      tostring(ag1 and core.get_connector_world_mask(ag1)),
-      tostring(ag2 and core.get_connector_world_mask(ag2)),
-      ag_strays
-    ))
-  end
-
-  -- V36: Guide Truth Contract (live C++ A/K-L-M/X, m0 defaults, conservative GTU/tail, symmetric/manual midspan, pump/valve clip, toggle mixing, ghost revive, drag/upgrade guides)
+  -- V36: Guide Truth Contract (live C++ A/K-L-M/X, m0 defaults, conservative GTU/tail, symmetric/manual midspan, pump/valve clip, toggle mixing, ghost revive, upgrade guides)
   do
     local inv = player.get_main_inventory()
     local utu_item = shared.user_item_name(t1_id, "utu")
@@ -3451,25 +2966,7 @@ function M.run_all()
     end
     local ghost_revive_ok = rb_ok and rev_ok and cv_rev_ok
 
-    -- 36g. Active drag-axis-only guides + queued robot-upgrade planned mask in guides
-    local d_anc = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 2), position = { 10.5, 700.5 }, direction = D.north, force = "player" })
-    surface.create_entity({ name = shared.entity_name(t1_id, "utu", 8), position = { 18.5, 700.5 }, direction = D.north, force = "player" })
-    local d_side = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 4), position = { 14.5, 696.5 }, direction = D.north, force = "player" })
-    local mock_drag = {
-      surface_index = surface.index,
-      tier = t1_id,
-      reach = utu_reach,
-      is_ghost = false,
-      anchor_pos = { x = 10.5, y = 700.5 },
-      anchor_entity = d_anc,
-      axis = "x",
-      drag_dir = D.east,
-      last_tick = game.tick,
-    }
-    local d_specs = guides.build_dummy_specs(surface, { x = 14.5, y = 700.5 }, held_utu, 16, nil, nil, nil, mock_drag)
-    local d_anc_s = specs_for(d_specs, d_anc.position)
-    local d_side_s = specs_for(d_specs, d_side.position)
-
+    -- 36g. Queued robot-upgrade planned mask in guides
     local q_e = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 0), position = { 30.5, 720.5 }, direction = D.north, force = "player" })
     q_e.order_upgrade({ force = "player", target = shared.entity_name(t1_id, "gtu", 2) })
     local q_west_blk = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 2), position = { 26.5, 720.5 }, direction = D.north, force = "player" })
@@ -3478,8 +2975,7 @@ function M.run_all()
     local q_specs_auto = guides.build_dummy_specs(surface, { x = 30.5, y = 720.5 }, held_utu, 12, nil, nil, nil)
     local d_qe = specs_for(q_specs_man, q_e.position)
     local d_qwblk = specs_for(q_specs_auto, q_west_blk.position)
-    local drag_up_ok = (d_anc_s[D.east] == 7) and (d_side_s[D.south] == nil)
-      and (d_qe[D.east] == gtu_reach) and (d_qe[D.west] == nil) and (d_qe[D.north] == nil)
+    local up_guide_ok = (d_qe[D.east] == gtu_reach) and (d_qe[D.west] == nil) and (d_qe[D.north] == nil)
       and (d_qwblk[D.east] == 3)
 
     local m0_dbg = m0_ok and "true" or string.format("false(g=%s,u1i=%s,cnt=%s,u1a=%s,u2=%s,s=%s:%s)",
@@ -3488,25 +2984,371 @@ function M.run_all()
       tostring(u1_after and core.get_connector_world_mask(u1_after)),
       tostring(iso_u2 and core.get_connector_world_mask(iso_u2)),
       tostring(fluid_seg(u1_after)), tostring(fluid_seg(iso_u2)))
-    local ok = cpp_klm_ok and m0_ok and cons_ok and mid_fc_ok and toggle_ok and ghost_revive_ok and drag_up_ok
+    local ok = cpp_klm_ok and m0_ok and cons_ok and mid_fc_ok and toggle_ok and ghost_revive_ok and up_guide_ok
     check("V36", ok, string.format(
-      "cpp_klm=%s m0=%s cons=%s mid_fc=%s toggle=%s rev=%s drag_up=%s",
+      "cpp_klm=%s m0=%s cons=%s mid_fc=%s toggle=%s rev=%s up_guide=%s",
       tostring(cpp_klm_ok), m0_dbg,
       tostring(cons_ok), tostring(mid_fc_ok),
-      tostring(toggle_ok), tostring(ghost_revive_ok), tostring(drag_up_ok)
+      tostring(toggle_ok), tostring(ghost_revive_ok), tostring(up_guide_ok)
+    ))
+  end
+
+  -- V37: Inventory conservation, BFS cache isolation, and planned upgrade fluid compatibility
+  do
+    local inv = player.get_main_inventory()
+    local utu_item = shared.user_item_name(t1_id, "utu")
+    local gtu_item = shared.user_item_name(t1_id, "gtu")
+
+    -- 37a. Auto-connect item conservation across 3 same-tier UTUs (1 peer expands 2->3, 2nd peer is 0 extra)
+    inv.clear()
+    inv.insert({ name = utu_item, count = 10 })
+    local pn = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 3), position = { 10.5, 900.5 }, direction = D.north, force = "player" })
+    local pe = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 8), position = { 14.5, 903.5 }, direction = D.north, force = "player" })
+    local c_self = sim_build(utu_item, { 10.5, 903.5 }, D.north)
+    local pn_after = core.find_connector_at(surface, { 10.5, 900.5 })
+    local cons3_ok = c_self and c_self.valid
+      and pn and pe
+      and (core.get_connector_world_mask(c_self) == 3)
+      and pn_after and (core.get_connector_world_mask(pn_after) == 7)
+      and (inv.get_item_count(utu_item) == 8)
+
+    -- 37b. BFS 20-tile dry pipe + >128-node budget exhaustion does not poison shared fluid_cache
+    local bfs_ok = true
+    if prototypes.entity["infinity-pipe"] then
+      local ip20 = surface.create_entity({ name = "infinity-pipe", position = { 49.5, 915.5 }, force = "player" })
+      ip20.set_infinity_pipe_filter({ name = FLUID_A, percentage = 1 })
+      local near20, far20
+      for i = 0, 19 do
+        local p = surface.create_entity({ name = reg_pipe, position = { 50.5 + i, 915.5 }, force = "player" })
+        if i == 0 then near20 = p end
+        if i == 19 then far20 = p end
+      end
+      local fc20 = { by_uid = {}, by_seg = {} }
+      local r_far20 = core.get_entity_fluid_id(far20, false, fc20)
+      local r_near20 = core.get_entity_fluid_id(near20, false, fc20)
+
+      local ip135 = surface.create_entity({ name = "infinity-pipe", position = { 49.5, 920.5 }, force = "player" })
+      ip135.set_infinity_pipe_filter({ name = FLUID_A, percentage = 1 })
+      local near135, far135
+      for i = 0, 134 do
+        local p = surface.create_entity({ name = reg_pipe, position = { 50.5 + i, 920.5 }, force = "player" })
+        if i == 0 then near135 = p end
+        if i == 134 then far135 = p end
+      end
+      local fc135 = { by_uid = {}, by_seg = {} }
+      local r_far135 = core.get_entity_fluid_id(far135, false, fc135)
+      local r_near135 = core.get_entity_fluid_id(near135, false, fc135)
+      bfs_ok = (r_far20 == FLUID_A) and (r_near20 == FLUID_A)
+        and (r_far135 == nil) and (r_near135 == FLUID_A)
+    end
+
+    -- 37c. Pending robot upgrade fluid compatibility prevents conflicting auto-connect
+    inv.clear()
+    inv.insert({ name = gtu_item, count = 10 })
+    local up_src = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 4), position = { 10.5, 927.5 }, direction = D.north, force = "player" })
+    up_src.add_fluid(1, { name = FLUID_A, amount = 50 })
+    local up_peer = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 0), position = { 10.5, 930.5 }, direction = D.north, force = "player" })
+    up_peer.order_upgrade({ force = "player", target = shared.entity_name(t1_id, "gtu", 1) })
+    local b_src = surface.create_entity({ name = reg_pipe, position = { 14.5, 930.5 }, force = "player" })
+    b_src.add_fluid(1, { name = FLUID_B, amount = 50 })
+    local g_conflict = sim_build(gtu_item, { 13.5, 930.5 }, D.east)
+    local up_peer_after = core.find_connector_at(surface, { 10.5, 930.5 })
+    local up_fluid_ok = g_conflict and g_conflict.valid
+      and (core.get_connector_world_mask(g_conflict) == 0)
+      and up_peer_after and (core.get_connector_world_mask(up_peer_after) == 0)
+      and (inv.get_item_count(gtu_item) == 9)
+
+    local ok = cons3_ok and bfs_ok and up_fluid_ok
+    check("V37", ok, string.format(
+      "cons3=%s bfs=%s up_fluid=%s",
+      tostring(cons3_ok), tostring(bfs_ok), tostring(up_fluid_ok)
+    ))
+  end
+
+  -- V38: T2 capacity, quality-aware accounting/swaps, CV pump paste, cleanup, and isolated actor
+  do
+    local inv = player.get_main_inventory()
+    local utu_item = shared.user_item_name(t1_id, "utu")
+
+    -- 38a. Vanilla T2 fluid capacity == 150
+    local t2_cap_ok = true
+    if not shared.IS_NULLIUS then
+      local p_gtu2 = prototypes.entity[shared.entity_name(t2_id, "gtu", 0)]
+      local p_utu2 = prototypes.entity[shared.entity_name(t2_id, "utu", 0)]
+      local v_gtu2 = p_gtu2 and p_gtu2.fluidbox_prototypes[1] and p_gtu2.fluidbox_prototypes[1].get_volume() or 0
+      local v_utu2 = p_utu2 and p_utu2.fluidbox_prototypes[1] and p_utu2.fluidbox_prototypes[1].get_volume() or 0
+      t2_cap_ok = (v_gtu2 == 150) and (v_utu2 == 150)
+    end
+
+    -- 38b. Quality-aware accounting & pump mode swap
+    local qual_ok = true
+    if prototypes.quality and prototypes.quality["uncommon"] then
+      inv.clear()
+      inv.insert({ name = utu_item, count = 5, quality = "normal" })
+      local unc_u = surface.create_entity({
+        name = shared.entity_name(t1_id, "utu", 3),
+        position = { 50.5, 935.5 },
+        direction = D.north,
+        force = "player",
+        quality = "uncommon",
+      })
+      local _, norm_rejected = core.mutate_entity(unc_u, 4, player)
+      inv.insert({ name = utu_item, count = 1, quality = "uncommon" })
+      local unc_new, unc_ok = core.mutate_entity(unc_u, 4, player)
+      local unc_spent = unc_ok and unc_new and unc_new.valid
+        and (core.entity_quality(unc_new) == "uncommon")
+        and (inv.get_item_count({ name = utu_item, quality = "uncommon" }) == 0)
+        and (inv.get_item_count({ name = utu_item, quality = "normal" }) == 5)
+      local unc_back, back_ok = core.mutate_entity(unc_new, 4, player)
+      local unc_refunded = back_ok and unc_back and unc_back.valid
+        and (core.entity_quality(unc_back) == "uncommon")
+        and (inv.get_item_count({ name = utu_item, quality = "uncommon" }) == 1)
+        and (inv.get_item_count({ name = utu_item, quality = "normal" }) == 5)
+
+      local pump_q_ok = true
+      if script.active_mods["configurable-valves"] then
+        local qp = surface.create_entity({
+          name = "cfh-ug-small-pump-1",
+          position = { 55.5, 935.5 },
+          direction = D.north,
+          force = "player",
+          quality = "uncommon",
+        })
+        local qp_swapped, qp_ch = core.toggle_pump_cv_mode(qp, player)
+        pump_q_ok = qp_ch and qp_swapped and qp_swapped.valid
+          and (qp_swapped.name == "cfh-ug-small-pump-1-cv")
+          and (core.entity_quality(qp_swapped) == "uncommon")
+      end
+
+      qual_ok = (norm_rejected == false) and unc_spent and unc_refunded and pump_q_ok
+    end
+
+    -- 38c. CV pump settings paste with actual circuit_condition (real + ghost)
+    local cv_paste_ok = true
+    if script.active_mods["configurable-valves"] then
+      local cv_src = surface.create_entity({ name = "cfh-ug-small-pump-1-cv", position = { 60.5, 935.5 }, direction = D.north, force = "player" })
+      local src_cb = cv_src.get_or_create_control_behavior()
+      src_cb.circuit_enable_disable = true
+      src_cb.circuit_condition = {
+        comparator = ">",
+        first_signal = { type = "virtual", name = "signal-I" },
+        second_signal = { type = "virtual", name = "signal-O" },
+      }
+      local plain_real = surface.create_entity({ name = "cfh-ug-small-pump-1", position = { 62.5, 935.5 }, direction = D.north, force = "player" })
+      local plain_gh = surface.create_entity({ name = "entity-ghost", inner_name = "cfh-ug-small-pump-1", position = { 64.5, 935.5 }, direction = D.north, force = "player" })
+      local ok_r = core.handle_pump_settings_paste(cv_src, plain_real, player)
+      local ok_g = core.handle_pump_settings_paste(cv_src, plain_gh, player)
+      local res_r = surface.find_entity("cfh-ug-small-pump-1-cv", { 62.5, 935.5 })
+      local res_g = surface.find_entity("entity-ghost", { 64.5, 935.5 })
+      local cb_r = res_r and res_r.valid and res_r.get_control_behavior()
+      local cb_g = res_g and res_g.valid and res_g.get_control_behavior()
+      cv_paste_ok = ok_r and ok_g
+        and res_r and res_r.valid and cb_r and cb_r.circuit_condition and cb_r.circuit_condition.comparator == ">"
+        and res_g and res_g.valid and (res_g.ghost_name == "cfh-ug-small-pump-1-cv")
+        and cb_g and cb_g.circuit_condition and cb_g.circuit_condition.comparator == ">"
+    end
+
+    -- 38d. Cleanup & isolated mock actor verification
+    storage.cv_pump_was_one_way = storage.cv_pump_was_one_way or {}
+    storage.cv_pump_cycle_steps = storage.cv_pump_cycle_steps or {}
+    storage.cv_pump_was_one_way[999999] = true
+    storage.cv_pump_cycle_steps[999999] = 2
+    core.cleanup_entity_state(999999)
+    local cleanup_ok = is_mock and (player.index == -1)
+      and (storage.cv_pump_was_one_way[999999] == nil)
+      and (storage.cv_pump_cycle_steps[999999] == nil)
+
+    -- 38e. Hover underground connection lines: native plain pump/valve skipped (0), -cv real & ghost draw lines
+    local sprite_ok = (not (helpers and helpers.is_valid_sprite_path))
+      or helpers.is_valid_sprite_path("utility/underground_pipe_connection")
+    surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 4), position = { 80.5, 930.5 }, direction = D.north, force = "player" })
+    surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 1), position = { 80.5, 939.5 }, direction = D.north, force = "player" })
+    local hp_real = surface.create_entity({ name = "cfh-ug-small-pump-1", position = { 80.5, 935.5 }, direction = D.north, force = "player" })
+    local hl_real_cnt = core.sync_hover_lines(player, hp_real)
+
+    local hl_cv_ok = true
+    local hl_cv_cnt = 0
+    local hl_cv_gh_cnt = 0
+    if script.active_mods["configurable-valves"] then
+      surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 4), position = { 85.5, 930.5 }, direction = D.north, force = "player" })
+      surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 1), position = { 85.5, 939.5 }, direction = D.north, force = "player" })
+      local hp_cv = surface.create_entity({ name = "cfh-ug-small-pump-1-cv", position = { 85.5, 935.5 }, direction = D.north, force = "player", raise_built = true })
+      core.sync_cv_pump_gauges(hp_cv)
+      hl_cv_cnt = core.sync_hover_lines(player, hp_cv)
+      local hl_cv_cleared = (core.sync_hover_lines(player, nil) == 0)
+        and (not (storage.hover_lines and storage.hover_lines[player.index]))
+
+      surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 4), position = { 88.5, 931.5 }, direction = D.north, force = "player" })
+      local hp_cv_gh = surface.create_entity({ name = "entity-ghost", inner_name = "cfh-ug-small-pump-1-cv", position = { 88.5, 935.5 }, direction = D.north, force = "player" })
+      hl_cv_gh_cnt = core.sync_hover_lines(player, hp_cv_gh)
+      core.clear_hover_lines(player.index)
+      hl_cv_ok = (hl_cv_cnt == 7) and hl_cv_cleared and (hl_cv_gh_cnt == 3)
+        and (not (storage.hover_lines and storage.hover_lines[player.index]))
+    end
+
+    surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 4), position = { 90.5, 931.5 }, direction = D.north, force = "player" })
+    local hp_gh = surface.create_entity({ name = "entity-ghost", inner_name = "cfh-ug-small-pump-1", position = { 90.5, 935.5 }, direction = D.north, force = "player" })
+    local hl_gh_cnt = core.sync_hover_lines(player, hp_gh)
+
+    local hl_valve_ok = true
+    if shared.HAS_UG_VALVE then
+      surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 4), position = { 95.5, 931.5 }, direction = D.north, force = "player" })
+      local hv_real = surface.create_entity({ name = shared.VALVE_NAME, position = { 95.5, 935.5 }, direction = D.north, force = "player" })
+      local hl_v_cnt = core.sync_hover_lines(player, hv_real)
+      hl_valve_ok = (hl_v_cnt == 0)
+    end
+
+    local hover_ok = sprite_ok and (hl_real_cnt == 0) and (hl_gh_cnt == 0) and hl_valve_ok and hl_cv_ok
+
+    local ok = t2_cap_ok and qual_ok and cv_paste_ok and cleanup_ok and hover_ok
+    check("V38", ok, string.format(
+      "t2_cap=%s qual=%s cv_paste=%s cleanup=%s hover=%s(%d,%d,%d)",
+      tostring(t2_cap_ok), tostring(qual_ok), tostring(cv_paste_ok), tostring(cleanup_ok),
+      tostring(hover_ok), hl_real_cnt, hl_cv_cnt, hl_cv_gh_cnt
+    ))
+  end
+
+  -- V39: Build/select menu ordering (pipe < under < utu < gtu), filter hiding, and "other" subgroup isolation
+  do
+    local function strictly_ordered(proto_tbl, names)
+      for i = 1, #names - 1 do
+        local a = proto_tbl[names[i]]
+        local b = proto_tbl[names[i + 1]]
+        if not (a and b and a.subgroup.name == b.subgroup.name and a.order < b.order) then
+          return false
+        end
+      end
+      return true
+    end
+
+    local order_ok
+    if shared.IS_NULLIUS then
+      order_ok = strictly_ordered(prototypes.item, {
+          "nullius-pipe-2", "nullius-underground-pipe-2", "cfh-n1-utu", "cfh-n1-gtu",
+          "nullius-pipe-3", "nullius-underground-pipe-3", "cfh-n2-utu", "cfh-n2-gtu",
+          "nullius-pipe-4", "nullius-underground-pipe-4", "cfh-n3-utu", "cfh-n3-gtu",
+        })
+        and strictly_ordered(prototypes.entity, {
+          "nullius-pipe-2", "nullius-underground-pipe-2", "cfh-n1-utu-auto", "cfh-n1-gtu-auto",
+          "nullius-pipe-3", "nullius-underground-pipe-3", "cfh-n2-utu-auto", "cfh-n2-gtu-auto",
+          "nullius-pipe-4", "nullius-underground-pipe-4", "cfh-n3-utu-auto", "cfh-n3-gtu-auto",
+        })
+        and strictly_ordered(prototypes.item, {
+          "nullius-small-pump-2", "cfh-ug-small-pump-1", "cfh-ug-small-pump-2", "nullius-barrel-pump-1",
+        })
+        and strictly_ordered(prototypes.entity, {
+          "nullius-small-pump-2", "cfh-ug-small-pump-1", "cfh-ug-small-pump-2", "nullius-barrel-pump-1",
+        })
+    else
+      order_ok = strictly_ordered(prototypes.item, {
+          "pipe", "pipe-to-ground", "cfh-t1-utu", "cfh-t1-gtu", "cfh-t2-utu", "cfh-t2-gtu",
+          "pump", shared.VALVE_NAME, "cfh-ug-small-pump-1",
+        })
+        and strictly_ordered(prototypes.entity, {
+          "pipe", "pipe-to-ground", "cfh-t1-utu-auto", "cfh-t1-gtu-auto", "cfh-t2-utu-auto", "cfh-t2-gtu-auto",
+          "pump", shared.VALVE_NAME, "cfh-ug-small-pump-1",
+        })
+    end
+
+    local sub_ok = true
+    local up_ok = true
+    local inv = game.create_inventory(2)
+    inv[1].set_stack("upgrade-planner")
+    inv[2].set_stack("deconstruction-planner")
+    local up = inv[1]
+    local dp = inv[2]
+
+    local function assert_not_upgradable(ename)
+      local f = pcall(function() up.set_mapper(1, "from", { type = "entity", name = ename }) end)
+      local t = pcall(function() up.set_mapper(1, "to", { type = "entity", name = ename }) end)
+      if f or t then
+        up_ok = false
+      end
+    end
+
+    for _, tier in ipairs(shared.TIERS) do
+      for _, kind in ipairs({ "gtu", "utu" }) do
+        local aname = shared.auto_name(tier.id, kind)
+        assert_not_upgradable(aname)
+        local ap = prototypes.entity[aname]
+        if not (ap and ap.subgroup.name ~= "other") then sub_ok = false end
+        for m = 0, 15 do
+          local re = prototypes.entity[shared.entity_name(tier.id, kind, m)]
+          local pe = prototypes.entity[shared.preview_name(tier.id, kind, m)]
+          local ci = prototypes.item[shared.cursor_item_name(tier.id, kind, m)]
+          local ci_ok = ci and (ci.group.name == "other")
+            and (ci.subgroup.name == "other" or (shared.IS_NULLIUS and ci.subgroup.name == "hidden"))
+          if not (re and re.subgroup.name == "other" and pe and pe.subgroup.name == "other" and ci_ok) then
+            sub_ok = false
+          end
+          assert_not_upgradable(shared.preview_name(tier.id, kind, m))
+          if kind == "gtu" and shared.is_chiral_gtu_mask(m) then
+            local bname = shared.bp_entity_name(tier.id, m)
+            local bpe = prototypes.entity[bname]
+            if not (bpe and bpe.subgroup.name == "other") then sub_ok = false end
+            assert_not_upgradable(bname)
+          end
+        end
+      end
+      local gd = prototypes.entity[shared.guide_ray_name(tier.id, 1)]
+      if not (gd and gd.subgroup.name == "other") then sub_ok = false end
+    end
+
+    for fc_item, spec in pairs(shared.FLOW_CONTROL_ITEMS) do
+      local ae = prototypes.entity[spec.auto]
+      if not (ae and ae.subgroup.name == "other") then sub_ok = false end
+      assert_not_upgradable(spec.auto)
+      local cv_name = shared.PUMP_TO_CV[fc_item]
+      if cv_name and prototypes.entity[cv_name] then
+        if prototypes.entity[cv_name].subgroup.name ~= "other" then sub_ok = false end
+        assert_not_upgradable(cv_name)
+      end
+    end
+    for _, gn in ipairs({ "cfh-ug-pump-gauge-1-input", "cfh-ug-pump-gauge-1-output" }) do
+      local gp = prototypes.entity[gn]
+      if gp and gp.subgroup.name ~= "other" then sub_ok = false end
+    end
+
+    local gm7_loc = prototypes.entity[shared.entity_name(t1_id, "gtu", 7)].localised_name
+    local um11_loc = prototypes.entity[shared.entity_name(t1_id, "utu", 11)].localised_name
+    local name_ok = type(gm7_loc) == "table" and gm7_loc[1] == "entity-name.cfh-variant"
+      and type(um11_loc) == "table" and um11_loc[1] == "entity-name.cfh-variant"
+
+    local dg = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 7), position = { 105.5, 930.5 }, direction = D.north, force = "player" })
+    local du = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 11), position = { 107.5, 930.5 }, direction = D.north, force = "player" })
+    dp.entity_filter_mode = defines.deconstruction_item.entity_filter_mode.whitelist
+    dp.set_entity_filter(1, shared.auto_name(t1_id, "gtu"))
+    surface.deconstruct_area({ area = { { 104, 929 }, { 109, 932 } }, force = "player", item = dp })
+    local decon_conn_ok = dg.valid and dg.to_be_deconstructed() and du.valid and (not du.to_be_deconstructed())
+
+    local decon_cv_ok = true
+    if script.active_mods["configurable-valves"] then
+      local dcv = surface.create_entity({ name = "cfh-ug-small-pump-1-cv", position = { 110.5, 930.5 }, direction = D.north, force = "player", raise_built = true })
+      dp.set_entity_filter(1, "cfh-ug-small-pump-1")
+      surface.deconstruct_area({ area = { { 109, 929 }, { 112, 932 } }, force = "player", item = dp })
+      decon_cv_ok = dcv and dcv.valid and dcv.to_be_deconstructed()
+    end
+    inv.destroy()
+
+    local ok = order_ok and sub_ok and up_ok and name_ok and decon_conn_ok and decon_cv_ok
+    check("V39", ok, string.format(
+      "order=%s sub=%s up=%s name=%s decon_conn=%s decon_cv=%s",
+      tostring(order_ok), tostring(sub_ok), tostring(up_ok), tostring(name_ok),
+      tostring(decon_conn_ok), tostring(decon_cv_ok)
     ))
   end
 
   -- Cleanup player & temporary surface
   guides.clear(player.index)
-  if storage.recent_placed then
-    storage.recent_placed[player.index] = nil
-  end
-  if storage.cursor_fluid then
-    storage.cursor_fluid[player.index] = nil
-  end
-  if storage.cursor_tier then
-    storage.cursor_tier[player.index] = nil
+  core.clear_hover_lines(player.index)
+  for _, tbl_name in ipairs({
+    "recent_placed", "cursor_fluid", "cursor_tier",
+    "replaced", "replaced_fc", "cursors", "cursor_item_key",
+    "had_cursor_proxy", "pending_guide_refresh",
+  }) do
+    if storage[tbl_name] then
+      storage[tbl_name][player.index] = nil
+    end
   end
   player.get_main_inventory().clear()
   if is_mock then

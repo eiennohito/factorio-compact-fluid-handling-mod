@@ -27,7 +27,7 @@ In **Nullius**, Surface/Underground Connectors and Underground Small Pumps 1 & 2
 1. **Smart Auto-Connect Placement**
    Building a connector normally—from inventory, ghost cursor, or pipette (`Q`)—builds in smart auto-connect mode. On placement, it scans `N / E / S / W` for compatible underground targets (other connectors, pipe-to-grounds, underground pumps, and underground valves), preferring targets you placed most recently before falling back to the nearest compatible target, and opens only the matching ports.
    - Pressing **Rotate (`R`)** on a **GTU** turns its surface connection side.
-   - Pressing **Rotate (`R`)** on an **UTU** sets its default orientation when no nearby targets are present.
+   - Pressing **Rotate (`R`)** on an **UTU** rotates manual preview ports (`Ctrl+W/A/S/D`); isolated auto-placed UTUs default to `0` underground ports.
 
 2. **Directional Guides**
    Whenever you hold a connector item or ghost, yellow underground guide rays appear around your cursor showing exact valid placement reach (clipped cleanly at blocking pipes, filtered to match the fluid of the last connector or pipe you placed or pipetted, and suppressed on shadowed crossings so the yellow lines match what placement actually connects).
@@ -56,7 +56,7 @@ Every connector includes up to **2** underground connections in the base `1` ite
 
 - **Startup Setting — `Underground one-way valve flow rate (fluid/s)`**: Defaults to `0` (automatic: `300 fluid/s`), or can be set manually from `1` to `24000`.
 - **Startup Setting — `Prevent connections between different pipe tiers`**: Disabled by default. When enabled, pipes and underground connectors of different tiers do not connect aboveground or underground, while crafting machines, tanks, and surface pumps/valves continue connecting to all tiers.
-- **Console Commands:** `/cfh-kit` (spawns a starter test kit) and `/cfh-test` (runs built-in verification tests).
+- **Console Commands (Dev Setting):** When **Enable developer & test commands** (`cfh-enable-dev-tools`) is enabled at startup (disabled by default), registers `/cfh-kit` (admin, spawns a starter test kit) and `/cfh-test` (admin, runs built-in verification tests).
 - **Supported Mods:**
   - **Nullius** (full tier/recipe/tech integration)
   - **Configurable Valves**
@@ -91,25 +91,23 @@ I(a)_bot    I(b)_bot    x
   - If an opposing port already faces `x` along the scan ray and carries a different fluid, scanning along that axis stops immediately—Factorio's underground line of sight cannot tunnel through an active opposing port.
   - Similarly, a connector along the ray that already has an underground port facing *away* in the scan direction blocks skipping beyond it if fluids conflict.
   - A farther compatible peer shadowed behind a closer active underground pair on the same axis is also ignored.
-- **Safe mid-span splitting:** An already-connected underground span (`A ↔ B`) will only auto-split when the newly placed connector already carries or locks onto the **same known fluid** (or touches a recently placed endpoint). Dropping an unrelated empty connector over an invisible crossing jump leaves `A ↔ B` intact instead of silently mixing fluids (you can still split any span manually with `Ctrl+W/A/S/D`).
+- **Safe mid-span splitting:** An already-connected underground span (`A ↔ B`) will only auto-split when your active cursor fluid matches that span (after placing or pipetting a matching pipe/connector) or when touching a recently placed endpoint, preserving 1:1 parity with placement guides. Dropping an unrelated connector over an invisible crossing jump leaves `A ↔ B` intact instead of silently mixing fluids (you can still split any span manually with `Ctrl+W/A/S/D`).
 - **Fluidless connectors, recent-placement bias & sequential locking:** Auto-connect tracks up to `16` recently placed connectors or underground pipes per player (for `60` seconds). Both along each scan axis and when resolving `N / E / S / W` priority, reachable recently placed targets take precedence over older closer targets (most recently placed first), then auto-connect falls back to the nearest compatible target when no recent target is reachable—always respecting active axis blockers. Placement guides mirror this rule by hiding shadowed crossing rays behind a recently placed connector so rays draw straight through perpendicular pipes to your active anchor. When an empty/unfiltered connector spans multiple directions, the highest-priority fluid-bearing peer locks the fluid identity first, and any remaining conflicted or unlocked direction is re-scanned for a compatible peer so one junction cannot bridge two different fluid systems in a single placement.
 - **Manual pairing override:** Toggling a port **ON** on a hovered connector only filters **autopairing** the remote peer by fluid compatibility; opening the hovered connector's **own** toggled port is always permitted (assuming inventory is sufficient). Toggling one side ON manually and then toggling the other side ON manually lets you intentionally pair two different fluid systems when needed.
 
-### 3. Fallback Sanitization & Connection Range
+### 3. Default Fallback & Connection Range
 
 - Factorio links two underground ports only when `distance <= min(reach_A, reach_B)` and an unblocked line of sight exists.
-- If auto-connect finds **no** compatible targets (or all valid targets are skipped due to insufficient items), the connector falls back to its default port mask rotated to placement direction. Before applying that fallback, any default port pointing directly within range into an active opposing peer carrying a conflicting fluid is cleared so a fallback never accidentally bridges into a nearby active line of another fluid.
+- If auto-connect finds **no** compatible targets (or all valid targets are skipped due to insufficient items), the connector falls back conservatively to `0` underground ports (`m0`) so it never accidentally bridges into an unrelated nearby line.
 
-### 4. Tentative Peers, Connected Peers & Real/Ghost Boundaries
+### 4. Connected Peers & Real/Ghost Boundaries
 
-- **Tentative peer replacement vs. port union:**
-  - If an existing CFH peer is sitting in its default unattached state with **no** active underground connections, auto-connecting to it replaces its tentative ports with only the newly linked direction so no dangling unused port remains open.
-  - If the peer already has any active underground connection (checked on both **real entities and entity ghosts**), auto-connecting unions the new port onto its existing ports so existing underground lines stay intact.
-- **Real vs. ghost isolation:** While fluid resolution reads freely across both real and ghost neighbours, auto-connect and autopair only open or close **peer ports** when both self and peer share the same real/ghost state (real builds only auto-open real peers; ghost builds only auto-open ghost peers).
+- **Port unioning:** Auto-connecting to an existing CFH peer (real or ghost) unions the newly linked direction onto its existing/planned ports so existing underground lines stay intact.
+- **Real vs. ghost boundaries:** Fluid resolution reads freely across both real and ghost neighbours. When placing a real connector, auto-connect only mutates real peers (or queues robot upgrades when out of reach). When placing a ghost (e.g., from remote view), auto-connect updates ghost peers immediately and expands real peers via `queue_connector_upgrade` (zero-cost port swaps execute immediately; cost-changing expansions queue a construction-robot upgrade).
 
 ### 5. Inventory Affordability & Atomic Toggles
 
-- **Auto-connect partial acceptance:** Directions are evaluated in `N, E, S, W` order, budgeting cumulative extra item cost for both the placed connector (`3rd` and `4th` ports) and any peer port expansion (`2nd → 3rd`, `3rd → 4th`). Each connection is opened only if inventory covers both sides; otherwise that branch is skipped while keeping affordable links.
+- **Auto-connect partial acceptance:** Candidate directions are evaluated in priority order (matching preferred fluid, most recently placed, shortest distance, then `N, E, S, W`), budgeting cumulative extra item cost for both the placed connector (`3rd` and `4th` ports) and any peer port expansion (`2nd → 3rd`, `3rd → 4th`). Each connection is opened only if inventory covers both sides; otherwise that branch is skipped while keeping affordable links.
 - **Hovered toggles & upgrades:** `Ctrl+W/A/S/D` on a hovered connector, tier upgrades, and copy-paste check total item deltas across all affected entities first—if inventory cannot cover the cost, no partial change is left behind (and upgrades roll back cleanly).
 - **Clean underground detachment:** When changing an existing connector's active ports, CFH bridges through a neutral transitional pipe so stale C++ underground links detach deterministically before applying the final port configuration, preserved health ratio, and item deltas.
 

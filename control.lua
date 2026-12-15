@@ -3,8 +3,9 @@
 local shared = require("shared")
 local core = require("scripts.core")
 local guides = require("scripts.guides")
-local drag = require("scripts.drag")
-local verify = require("scripts.verify")
+
+local DEV_TOOLS_ENABLED = settings.startup["cfh-enable-dev-tools"] and settings.startup["cfh-enable-dev-tools"].value == true
+local verify = DEV_TOOLS_ENABLED and require("scripts.verify") or nil
 
 local D = defines.direction
 
@@ -44,9 +45,6 @@ local function init_storage()
   storage.replaced = storage.replaced or {}
   storage.replaced_fc = storage.replaced_fc or {}
   storage.guides = storage.guides or {}
-  storage.pre_build = storage.pre_build or {}
-  storage.drag = storage.drag or {}
-  storage.drag_debug = storage.drag_debug or {}
   storage.cv_pump_was_one_way = storage.cv_pump_was_one_way or {}
   storage.cv_pump_cycle_steps = storage.cv_pump_cycle_steps or {}
   storage.recent_placed = storage.recent_placed or {}
@@ -54,10 +52,32 @@ local function init_storage()
   storage.cursor_fluid = storage.cursor_fluid or {}
   storage.cursor_tier = storage.cursor_tier or {}
   storage.cursor_item_key = storage.cursor_item_key or {}
+  storage.had_cursor_proxy = storage.had_cursor_proxy or {}
+  storage.pending_guide_refresh = storage.pending_guide_refresh or {}
   storage.overlays = storage.overlays or {}
   storage.overlays_by_pos = storage.overlays_by_pos or {}
   storage.overlay_pos_for_uid = storage.overlay_pos_for_uid or {}
+  storage.hover_lines = storage.hover_lines or {}
 end
+
+local function on_guide_refresh_tick()
+  guides.flush_scheduled_refreshes()
+  if not guides.has_pending_refreshes() then
+    script.on_event(defines.events.on_tick, nil)
+  end
+end
+
+local function ensure_guide_tick()
+  if guides.has_pending_refreshes() then
+    script.on_event(defines.events.on_tick, on_guide_refresh_tick)
+  end
+end
+
+script.on_load(function()
+  if guides.has_pending_refreshes() then
+    script.on_event(defines.events.on_tick, on_guide_refresh_tick)
+  end
+end)
 
 local function update_cursor_fluid_from_entity(player, entity, tier_override, fallback_fluid)
   if not (player and player.valid and player.index) then return end
@@ -84,25 +104,42 @@ script.on_configuration_changed(function()
   core.cleanup_legacy_pump_gauges()
   core.sync_all_cv_pump_gauges()
   core.sync_all_overlays()
+  core.clear_all_hover_lines()
+  storage.drag = nil
+  storage.drag_debug = nil
+  storage.pre_build = nil
 end)
 
 -- =========================================================================
 -- Cursor tracking & switching between `*-auto` and `*-m<M>-cursor`
 -- =========================================================================
 
-local function get_cursor_info(player)
+local function get_cursor_held_name(player)
   if not (player and player.valid) then return nil end
   local cs = player.cursor_stack
   if cs and cs.valid and cs.valid_for_read then
-    return shared.parse_item_name(cs.name)
+    return cs.name
   end
   local cg = player.cursor_ghost
   if cg then
     local raw = (type(cg) == "string") and cg or cg.name
-    local name = (type(raw) == "string") and raw or (raw and raw.name)
-    return shared.parse_item_name(name)
+    return (type(raw) == "string") and raw or (raw and raw.name) or nil
   end
   return nil
+end
+
+local function get_cursor_info(player)
+  local name = get_cursor_held_name(player)
+  local parsed = name and shared.parse_item_name(name) or nil
+  if not parsed then return nil end
+  return {
+    tier = parsed.tier,
+    kind = parsed.kind,
+    is_auto = parsed.is_auto,
+    mask = parsed.mask,
+    user_item = parsed.user_item,
+    quality = core.cursor_quality(player),
+  }
 end
 
 local function get_cursor_identity_key(player)
@@ -113,14 +150,14 @@ local function get_cursor_identity_key(player)
     if cs.is_blueprint or cs.is_blueprint_book then
       return "bp"
     end
-    return "s:" .. cs.name
+    return "s:" .. cs.name .. "@" .. core.cursor_quality(player)
   end
   local cg = player.cursor_ghost
   if cg then
     local raw = (type(cg) == "string") and cg or cg.name
     local name = (type(raw) == "string") and raw or (raw and raw.name)
     if name then
-      return "g:" .. name
+      return "g:" .. name .. "@" .. core.cursor_quality(player)
     end
   end
   return false
@@ -136,6 +173,7 @@ local function try_mutate_cursor(player, toggle_world_bit, event)
   local gy = raw_pos.y or raw_pos[2]
   local gpos = { x = math.floor(gx) + 0.5, y = math.floor(gy) + 0.5 }
   local build_dir = (event and event.cursor_direction) or (st and st.dir) or D.north
+  local qual = cinfo.quality or core.cursor_quality(player)
 
   local preferred_fluid = (storage.cursor_fluid and storage.cursor_fluid[player.index]) or nil
   local local_mask = core.compute_toggled_cursor_mask(cinfo, player.surface, gpos, build_dir, toggle_world_bit, st and st.mirrored, core.get_player_recent_set(player), preferred_fluid)
@@ -146,11 +184,13 @@ local function try_mutate_cursor(player, toggle_world_bit, event)
     if not core.safe_return_cursor_to_inventory(player) then
       return false
     end
-    cs.set_stack({ name = cursor_item_name, count = 1 })
+    cs.set_stack({ name = cursor_item_name, count = 1, quality = qual })
   else
-    player.cursor_ghost = cursor_item_name
+    player.cursor_ghost = { name = cursor_item_name, quality = qual }
   end
 
+  storage.had_cursor_proxy = storage.had_cursor_proxy or {}
+  storage.had_cursor_proxy[player.index] = true
   storage.cursors[player.index] = {
     user_item = cinfo.user_item,
     tier = cinfo.tier,
@@ -158,6 +198,7 @@ local function try_mutate_cursor(player, toggle_world_bit, event)
     dir = build_dir,
     last_pos = gpos,
     mirrored = false,
+    quality = qual,
   }
   guides.refresh_for_player(player)
   return true
@@ -180,7 +221,9 @@ local function try_mutate_hovered(player, toggle_world_bit, cursor_pos)
   local new_e, changed = core.mutate_entity(target, toggle_world_bit, player)
   if changed and new_e and new_e.valid then
     player.selected = new_e
-    guides.refresh_on_surface(new_e.surface)
+    guides.schedule_refresh_on_surface(new_e.surface, new_e.position)
+    ensure_guide_tick()
+    core.refresh_hover_lines_on_surface(new_e.surface)
   end
   return true
 end
@@ -229,7 +272,9 @@ local function handle_flip_input(event)
   local new_e, flipped = core.flip_entity_in_place(target, is_horizontal)
   if flipped and new_e and new_e.valid then
     player.selected = new_e
-    guides.refresh_on_surface(new_e.surface)
+    guides.schedule_refresh_on_surface(new_e.surface, new_e.position)
+    ensure_guide_tick()
+    core.refresh_hover_lines_on_surface(new_e.surface)
   end
 end
 
@@ -243,6 +288,14 @@ script.on_event("cfh-flip-v", handle_flip_input)
 script.on_event(defines.events.on_pre_build, function(event)
   local player = game.get_player(event.player_index)
   if not (player and player.valid) then return end
+  if player.is_cursor_blueprint() then return end
+
+  local held_name = get_cursor_held_name(player)
+  local held_cfh = held_name and shared.parse_item_name(held_name) or nil
+  local held_fc = (not held_cfh) and held_name and shared.FLOW_CONTROL_ITEMS[held_name] or nil
+  if not held_cfh and not held_fc then
+    return
+  end
 
   storage.cursor_item_key = storage.cursor_item_key or {}
   storage.cursor_item_key[player.index] = get_cursor_identity_key(player)
@@ -254,35 +307,32 @@ script.on_event(defines.events.on_pre_build, function(event)
   storage.cursors[player.index].last_pos = event.position
   storage.cursors[player.index].dir = event.direction
 
-  storage.pre_build = storage.pre_build or {}
-  storage.pre_build[player.index] = {
-    pos = { x = px, y = py },
-    dir = event.direction,
-    created_by_moving = (event.created_by_moving == true),
-    tick = game.tick,
-  }
-
   local surface = player.surface
   if not (surface and surface.valid) then return end
   storage.replaced_fc = storage.replaced_fc or {}
   storage.replaced_fc[player.index] = nil
 
-  local existing, existing_info = core.find_connector_at(surface, event.position)
-  if existing and existing.valid and existing_info and not existing_info.is_preview then
-    local is_gh = core.is_ghost(existing)
-    local wmask = core.get_connector_world_mask(existing)
-    storage.replaced[player.index] = {
-      tier = existing_info.tier,
-      kind = existing_info.kind,
-      dir = existing.direction,
-      pos = { x = existing.position.x, y = existing.position.y },
-      wmask = wmask,
-      old_local_mask = existing_info.is_auto and ((existing_info.kind == "gtu") and shared.DEFAULT_GTU_LOCAL_MASK or shared.DEFAULT_UTU_LOCAL_MASK) or existing_info.mask,
-      old_cost = is_gh and 0 or (existing_info.is_auto and 1 or shared.item_cost(existing_info.kind, wmask)),
-      health_ratio = core.get_health_ratio(existing),
-      was_ghost = is_gh,
-      tick = game.tick,
-    }
+  if held_cfh then
+    local existing, existing_info = core.find_connector_at(surface, event.position)
+    if existing and existing.valid and existing_info and not existing_info.is_preview then
+      local is_gh = core.is_ghost(existing)
+      local wmask = core.get_connector_world_mask(existing)
+      storage.replaced[player.index] = {
+        tier = existing_info.tier,
+        kind = existing_info.kind,
+        dir = existing.direction,
+        pos = { x = existing.position.x, y = existing.position.y },
+        wmask = wmask,
+        old_local_mask = existing_info.is_auto and ((existing_info.kind == "gtu") and shared.DEFAULT_GTU_LOCAL_MASK or shared.DEFAULT_UTU_LOCAL_MASK) or existing_info.mask,
+        old_cost = is_gh and 0 or (existing_info.is_auto and 1 or shared.item_cost(existing_info.kind, wmask)),
+        health_ratio = core.get_health_ratio(existing),
+        quality = core.entity_quality(existing),
+        was_ghost = is_gh,
+        tick = game.tick,
+      }
+    else
+      storage.replaced[player.index] = nil
+    end
   else
     storage.replaced[player.index] = nil
     local tx = math.floor(px) + 0.5
@@ -300,10 +350,6 @@ script.on_event(defines.events.on_pre_build, function(event)
       end
     end
   end
-  if storage.drag_debug and storage.drag_debug[player.index] then
-    player.print(string.format("[CFH-DRAG pre] t=%d pos=(%.2f,%.2f) moving=%s replaced=%s",
-      game.tick, px, py, tostring(event.created_by_moving == true), tostring(storage.replaced[player.index] ~= nil)))
-  end
 end)
 
 script.on_event(defines.events.on_built_entity, function(event)
@@ -311,19 +357,6 @@ script.on_event(defines.events.on_built_entity, function(event)
   if not (entity and entity.valid) then return end
   local player = game.get_player(event.player_index)
   local recordable = player and player.valid and (not player.is_cursor_blueprint())
-  local pb = player and storage.pre_build and storage.pre_build[player.index] or nil
-  local keep_pb = pb and pb.created_by_moving and pb.tick == game.tick
-  if player and storage.pre_build and not keep_pb then
-    storage.pre_build[player.index] = nil
-  end
-  if pb and not keep_pb then
-    local pbx = pb.pos and pb.pos.x
-    local pby = pb.pos and pb.pos.y
-    if (game.tick - (pb.tick or 0)) > 2
-      or (not pbx) or math.abs(pbx - entity.position.x) > 0.6 or math.abs(pby - entity.position.y) > 0.6 then
-      pb = nil
-    end
-  end
 
   local replaced_fc = player and storage.replaced_fc and storage.replaced_fc[player.index] or nil
   if player and storage.replaced_fc then
@@ -342,7 +375,6 @@ script.on_event(defines.events.on_built_entity, function(event)
   local fc = shared.FLOW_CONTROL_AUTO_TO_REAL[ename]
   if fc then
     if player then
-      drag.clear(player.index)
       storage.replaced[player.index] = nil
     end
     local final_ent = core.replace_flow_control_auto(entity, player, replaced_fc)
@@ -353,9 +385,13 @@ script.on_event(defines.events.on_built_entity, function(event)
         update_cursor_fluid_from_entity(player, final_ent, fc.tier)
       end
       local ch_pos = (not evicted) and final_ent.position or nil
-      guides.refresh_on_surface(final_ent.surface, nil, ch_pos)
+      guides.schedule_refresh_on_surface(final_ent.surface, ch_pos)
+      ensure_guide_tick()
+      core.refresh_hover_lines_on_surface(final_ent.surface)
     elseif player and player.valid and player.surface and player.surface.valid then
-      guides.refresh_on_surface(player.surface)
+      guides.schedule_refresh_on_surface(player.surface, nil)
+      ensure_guide_tick()
+      core.refresh_hover_lines_on_surface(player.surface)
     end
     return
   end
@@ -376,9 +412,6 @@ script.on_event(defines.events.on_built_entity, function(event)
       core.sync_overlays(entity)
     end
     if is_pipe_related_entity(entity) then
-      if player then
-        drag.clear(player.index)
-      end
       if recordable then
         local _, max_ug = core.get_underground_port_mask(entity)
         if max_ug and max_ug > 0 then
@@ -386,16 +419,15 @@ script.on_event(defines.events.on_built_entity, function(event)
           update_cursor_fluid_from_entity(player, entity)
         end
       end
-      guides.refresh_on_surface(entity.surface)
+      guides.schedule_refresh_on_surface(entity.surface, nil)
+      ensure_guide_tick()
+      core.refresh_hover_lines_on_surface(entity.surface)
     end
     return
   end
 
   -- Blueprints or explicit non-auto placements already carry their final mask; do not autoconnect over them
   if not info.is_auto and not info.is_preview then
-    if player then
-      drag.clear(player.index)
-    end
     if entity.type ~= "entity-ghost" then
       core.cleanup_mismatched_pump_gauges_at(entity.surface, entity.position, nil)
     end
@@ -408,7 +440,9 @@ script.on_event(defines.events.on_built_entity, function(event)
         update_cursor_fluid_from_entity(player, final_ent, info.tier)
       end
       local ch_pos = (not evicted) and final_ent.position or nil
-      guides.refresh_on_surface(final_ent.surface, nil, ch_pos)
+      guides.schedule_refresh_on_surface(final_ent.surface, ch_pos)
+      ensure_guide_tick()
+      core.refresh_hover_lines_on_surface(final_ent.surface)
     end
     return
   end
@@ -434,56 +468,9 @@ script.on_event(defines.events.on_built_entity, function(event)
     build_cursor = { tier = info.tier, kind = info.kind, is_auto = true, user_item = shared.user_item_name(info.tier, info.kind) }
   end
 
-  local build_dir = (pb and pb.dir) or entity.direction
   local recent_set = player and core.get_player_recent_set(player) or nil
   local preferred_fluid = (player and player.valid and storage.cursor_fluid and storage.cursor_fluid[player.index]) or nil
-  local final_e, locked_fluid, fluid_propagated, suppress_drag_restart
-  local drag_handled = false
-
-  local ent_is_ghost = core.is_ghost(entity)
-  local is_same_tier_utu_drag_replace = (replaced ~= nil)
-    and info.kind == "utu" and info.is_auto and build_cursor and build_cursor.is_auto and recordable
-    and pb and pb.created_by_moving
-    and replaced.tier == info.tier and replaced.kind == "utu"
-    and replaced.was_ghost == ent_is_ghost
-
-  if info.kind == "utu" and info.is_auto and build_cursor and build_cursor.is_auto and (not replaced) and recordable then
-    if pb and pb.created_by_moving then
-      drag_handled, final_e, locked_fluid, suppress_drag_restart = drag.handle_drag_build(entity, player, info, build_dir)
-    end
-  elseif (not is_same_tier_utu_drag_replace) and player then
-    drag.clear(player.index)
-  end
-
-  if not drag_handled then
-    final_e, locked_fluid, fluid_propagated = core.apply_on_built(entity, player, build_cursor, replaced, recent_set, preferred_fluid)
-    if is_same_tier_utu_drag_replace then
-      if not (final_e and final_e.valid and drag.preserve_on_noop_replace(player.index, final_e, info, core.is_ghost(final_e))) then
-        drag.clear(player.index)
-      end
-    elseif final_e and final_e.valid and info.kind == "utu" and build_cursor and build_cursor.is_auto and (not replaced) and recordable then
-      if not suppress_drag_restart then
-        drag.start_session(player, final_e, info, build_dir, locked_fluid)
-      end
-    elseif player then
-      drag.clear(player.index)
-    end
-  end
-  if storage.drag_debug and player and player.valid and storage.drag_debug[player.index] then
-    local d = storage.drag and storage.drag[player.index]
-    local d_info = d and string.format("ax=%.1f,%.1f tr=%s dir=%s",
-      d.anchor_pos.x, d.anchor_pos.y,
-      d.trail_pos and string.format("%.1f,%.1f", d.trail_pos.x, d.trail_pos.y) or "nil",
-      tostring(d.drag_dir)) or "none"
-    player.print(string.format("[CFH-DRAG built] t=%d pos=(%.1f,%.1f) moving=%s repl=%s handled=%s drag=%s",
-      game.tick,
-      (final_e and final_e.valid and final_e.position.x) or (entity.valid and entity.position.x) or 0,
-      (final_e and final_e.valid and final_e.position.y) or (entity.valid and entity.position.y) or 0,
-      tostring(pb ~= nil and pb.created_by_moving == true),
-      tostring(replaced ~= nil),
-      tostring(drag_handled),
-      d_info))
-  end
+  local final_e, locked_fluid, fluid_propagated = core.apply_on_built(entity, player, build_cursor, replaced, recent_set, preferred_fluid)
   local evicted = false
   if recordable and final_e and final_e.valid then
     evicted = core.record_recent_placed(player, final_e)
@@ -500,19 +487,25 @@ script.on_event(defines.events.on_built_entity, function(event)
   local surf = (final_e and final_e.valid and final_e.surface) or (entity.valid and entity.surface)
 
   if player and player.valid then
+    local restore_qual = (storage.cursors[player.index] and storage.cursors[player.index].quality)
+      or ((final_e and final_e.valid) and core.entity_quality(final_e))
+      or ((entity and entity.valid) and core.entity_quality(entity))
+      or "normal"
     if storage.cursors[player.index] then
       storage.cursors[player.index].mirrored = false
     end
     local now_cinfo = get_cursor_info(player)
     if now_cinfo and not now_cinfo.is_auto then
-      core.restore_cursor_to_user_item(player, now_cinfo)
+      core.restore_cursor_to_user_item(player, now_cinfo, restore_qual)
     elseif (not now_cinfo) and build_cursor and (not build_cursor.is_auto) then
-      core.restore_cursor_to_user_item(player, build_cursor)
+      core.restore_cursor_to_user_item(player, build_cursor, restore_qual)
     end
   end
   if surf and surf.valid then
-    local ch_pos = ((not drag_handled) and (not fluid_propagated) and (not evicted) and final_e and final_e.valid) and final_e.position or nil
-    guides.refresh_on_surface(surf, nil, ch_pos)
+    local ch_pos = ((not fluid_propagated) and (not evicted) and final_e and final_e.valid) and final_e.position or nil
+    guides.schedule_refresh_on_surface(surf, ch_pos)
+    ensure_guide_tick()
+    core.refresh_hover_lines_on_surface(surf)
   end
 end)
 
@@ -523,7 +516,9 @@ local function handle_non_player_built(event)
   if shared.FLOW_CONTROL_AUTO_TO_REAL[ename] then
     local final_ent = core.replace_flow_control_auto(entity, nil)
     if final_ent and final_ent.valid then
-      guides.refresh_on_surface(final_ent.surface, nil, final_ent.position)
+      guides.schedule_refresh_on_surface(final_ent.surface, final_ent.position)
+      ensure_guide_tick()
+      core.refresh_hover_lines_on_surface(final_ent.surface)
     end
     return
   end
@@ -532,7 +527,9 @@ local function handle_non_player_built(event)
     local res, _, fluid_propagated = core.apply_on_built(entity, nil, { tier = info.tier, kind = info.kind, is_auto = true, user_item = shared.user_item_name(info.tier, info.kind) }, nil, nil)
     if res and res.valid then
       local ch_pos = (not fluid_propagated) and res.position or nil
-      guides.refresh_on_surface(res.surface, nil, ch_pos)
+      guides.schedule_refresh_on_surface(res.surface, ch_pos)
+      ensure_guide_tick()
+      core.refresh_hover_lines_on_surface(res.surface)
     end
     return
   end
@@ -552,7 +549,9 @@ local function handle_non_player_built(event)
     end
     if final_ent and final_ent.valid then
       core.sync_overlays(final_ent)
-      guides.refresh_on_surface(final_ent.surface, nil, final_ent.position)
+      guides.schedule_refresh_on_surface(final_ent.surface, final_ent.position)
+      ensure_guide_tick()
+      core.refresh_hover_lines_on_surface(final_ent.surface)
     end
     return
   end
@@ -569,7 +568,9 @@ local function handle_non_player_built(event)
     core.sync_overlays(entity)
   end
   if is_pipe_related_entity(entity) then
-    guides.refresh_on_surface(entity.surface)
+    guides.schedule_refresh_on_surface(entity.surface, nil)
+    ensure_guide_tick()
+    core.refresh_hover_lines_on_surface(entity.surface)
   end
 end
 
@@ -591,7 +592,6 @@ script.on_event(defines.events.on_player_pipette, function(event)
   if not (player and player.valid) then return end
   storage.cursor_item_key = storage.cursor_item_key or {}
   storage.cursor_item_key[player.index] = get_cursor_identity_key(player)
-  drag.clear(player.index)
   local held = guides.get_held_connector(player)
   if held then
     update_cursor_fluid_from_entity(player, player.selected, held.tier)
@@ -600,13 +600,24 @@ script.on_event(defines.events.on_player_pipette, function(event)
   guides.refresh_for_player(player)
 end)
 
+script.on_event(defines.events.on_selected_entity_changed, function(event)
+  local player = event.player_index and game.get_player(event.player_index)
+  if player and player.valid then
+    core.sync_hover_lines(player)
+  end
+end)
+
 script.on_event(defines.events.on_entity_settings_pasted, function(event)
   local player = game.get_player(event.player_index)
   core.handle_settings_paste(event.source, event.destination, player)
   if event.destination and event.destination.valid then
-    guides.refresh_on_surface(event.destination.surface)
+    guides.schedule_refresh_on_surface(event.destination.surface, event.destination.position)
+    ensure_guide_tick()
+    core.refresh_hover_lines_on_surface(event.destination.surface)
   elseif player and player.valid then
-    guides.refresh_for_player(player)
+    guides.schedule_refresh_for_player(player.index, nil)
+    ensure_guide_tick()
+    core.sync_hover_lines(player)
   end
 end)
 
@@ -626,17 +637,23 @@ script.on_event(defines.events.on_player_cursor_stack_changed, function(event)
     storage.cursors[player.index].mirrored = false
   end
 
-  -- Ensure a hidden `*-cursor` item never sits in main inventory
-  local inv = player.get_main_inventory()
-  if inv and inv.valid then
-    for i = 1, #inv do
-      local st = inv[i]
-      if st and st.valid_for_read then
-        local pi = shared.parse_item_name(st.name)
-        if pi and not pi.is_auto then
-          st.clear()
+  -- Ensure a hidden `*-cursor` item never sits in main inventory (only sweep when a proxy was created)
+  if storage.had_cursor_proxy and storage.had_cursor_proxy[player.index] then
+    local inv = player.get_main_inventory()
+    if inv and inv.valid then
+      for i = 1, #inv do
+        local st = inv[i]
+        if st and st.valid_for_read then
+          local pi = shared.parse_item_name(st.name)
+          if pi and not pi.is_auto then
+            st.clear()
+          end
         end
       end
+    end
+    local now_cinfo = get_cursor_info(player)
+    if not (now_cinfo and not now_cinfo.is_auto) then
+      storage.had_cursor_proxy[player.index] = nil
     end
   end
 
@@ -667,15 +684,6 @@ script.on_event(defines.events.on_player_cursor_stack_changed, function(event)
     storage.cursor_fluid[player.index] = nil
   end
   storage.cursor_tier[player.index] = held and held.tier or nil
-  local pb_now = storage.pre_build and storage.pre_build[player.index]
-  local keep_drag_on_stack_empty = (type(prev_key) == "string") and (prev_key:sub(1, 2) == "s:")
-    and ((cur_key == false) or (cur_key == ("g:" .. prev_key:sub(3))))
-    and pb_now and pb_now.tick == game.tick and pb_now.created_by_moving == true
-    and (storage.drag and storage.drag[player.index] ~= nil)
-  if not keep_drag_on_stack_empty then
-    drag.clear(player.index)
-  end
-
   guides.refresh_for_player(player)
 end)
 
@@ -715,7 +723,13 @@ script.on_event(defines.events.on_player_rotated_entity, function(event)
     core.sync_overlays(entity)
   end
   if is_pipe_related_entity(entity) then
-    guides.refresh_on_surface(entity.surface)
+    guides.schedule_refresh_on_surface(entity.surface, entity.position)
+    ensure_guide_tick()
+    core.refresh_hover_lines_on_surface(entity.surface)
+    local player = event.player_index and game.get_player(event.player_index)
+    if player and player.valid and player.selected == entity then
+      core.sync_hover_lines(player)
+    end
   end
 end)
 
@@ -731,7 +745,9 @@ script.on_event(defines.events.on_player_flipped_entity, function(event)
       if player and player.valid then
         player.selected = norm
       end
-      guides.refresh_on_surface(norm.surface)
+      guides.schedule_refresh_on_surface(norm.surface, norm.position)
+      ensure_guide_tick()
+      core.refresh_hover_lines_on_surface(norm.surface)
       return
     end
   end
@@ -740,7 +756,13 @@ script.on_event(defines.events.on_player_flipped_entity, function(event)
   end
   core.sync_overlays(entity)
   if is_pipe_related_entity(entity) then
-    guides.refresh_on_surface(entity.surface)
+    guides.schedule_refresh_on_surface(entity.surface, entity.position)
+    ensure_guide_tick()
+    core.refresh_hover_lines_on_surface(entity.surface)
+    local player = event.player_index and game.get_player(event.player_index)
+    if player and player.valid and player.selected == entity then
+      core.sync_hover_lines(player)
+    end
   end
 end)
 
@@ -748,7 +770,7 @@ local function handle_entity_removed(event)
   local entity = event.entity
   local ch_pos = nil
   if entity and entity.valid then
-    core.clear_overlays(entity.unit_number)
+    core.cleanup_entity_state(entity.unit_number)
     if entity.surface and entity.surface.valid then
       core.remove_recent_placed(entity.surface.index, entity.position)
     end
@@ -758,7 +780,9 @@ local function handle_entity_removed(event)
     end
   end
   if is_pipe_related_entity(entity) then
-    guides.refresh_on_surface(entity.surface, entity, ch_pos)
+    guides.schedule_refresh_on_surface(entity.surface, ch_pos)
+    ensure_guide_tick()
+    core.refresh_hover_lines_on_surface(entity.surface)
   end
 end
 
@@ -774,7 +798,8 @@ local function handle_upgrade_state_changed(event)
   if info and not info.is_auto and not info.is_preview then
     core.sync_overlays(entity)
     if entity.surface and entity.surface.valid then
-      guides.refresh_on_surface(entity.surface, nil, entity.position)
+      guides.schedule_refresh_on_surface(entity.surface, entity.position)
+      ensure_guide_tick()
     end
   end
 end
@@ -784,11 +809,13 @@ script.on_event(defines.events.on_cancelled_upgrade, handle_upgrade_state_change
 
 script.on_event(defines.events.on_player_flushed_fluid, function(event)
   if event.entity and event.entity.valid and event.entity.surface and event.entity.surface.valid then
-    guides.refresh_on_surface(event.entity.surface)
+    guides.schedule_refresh_on_surface(event.entity.surface, nil)
+    ensure_guide_tick()
   else
     local player = event.player_index and game.get_player(event.player_index)
     if player and player.valid then
-      guides.refresh_for_player(player)
+      guides.schedule_refresh_for_player(player.index, nil)
+      ensure_guide_tick()
     end
   end
 end)
@@ -796,7 +823,7 @@ end)
 script.on_event(defines.events.on_player_changed_surface, function(event)
   local player = event.player_index and game.get_player(event.player_index)
   if player and player.valid then
-    drag.clear(player.index)
+    core.clear_hover_lines(player.index)
     guides.refresh_for_player(player)
   end
 end)
@@ -804,26 +831,25 @@ end)
 script.on_event(defines.events.on_player_controller_changed, function(event)
   local player = event.player_index and game.get_player(event.player_index)
   if player and player.valid then
-    drag.clear(player.index)
+    core.clear_hover_lines(player.index)
     guides.refresh_for_player(player)
   end
 end)
 
 script.on_event(defines.events.on_player_left_game, function(event)
   guides.clear(event.player_index)
-  drag.clear(event.player_index)
-  if storage.pre_build then storage.pre_build[event.player_index] = nil end
+  core.clear_hover_lines(event.player_index)
   if storage.replaced_fc then storage.replaced_fc[event.player_index] = nil end
   if storage.cursor_fluid then storage.cursor_fluid[event.player_index] = nil end
   if storage.cursor_tier then storage.cursor_tier[event.player_index] = nil end
   if storage.cursor_item_key then storage.cursor_item_key[event.player_index] = nil end
-  if storage.drag_debug then storage.drag_debug[event.player_index] = nil end
+  if storage.had_cursor_proxy then storage.had_cursor_proxy[event.player_index] = nil end
+  if storage.pending_guide_refresh then storage.pending_guide_refresh[event.player_index] = nil end
 end)
 
 script.on_event(defines.events.on_player_removed, function(event)
   guides.clear(event.player_index)
-  drag.clear(event.player_index)
-  if storage.pre_build then storage.pre_build[event.player_index] = nil end
+  core.clear_hover_lines(event.player_index)
   if storage.replaced then storage.replaced[event.player_index] = nil end
   if storage.replaced_fc then storage.replaced_fc[event.player_index] = nil end
   if storage.cursors then storage.cursors[event.player_index] = nil end
@@ -831,12 +857,12 @@ script.on_event(defines.events.on_player_removed, function(event)
   if storage.cursor_fluid then storage.cursor_fluid[event.player_index] = nil end
   if storage.cursor_tier then storage.cursor_tier[event.player_index] = nil end
   if storage.cursor_item_key then storage.cursor_item_key[event.player_index] = nil end
-  if storage.drag_debug then storage.drag_debug[event.player_index] = nil end
+  if storage.had_cursor_proxy then storage.had_cursor_proxy[event.player_index] = nil end
+  if storage.pending_guide_refresh then storage.pending_guide_refresh[event.player_index] = nil end
 end)
 
 script.on_nth_tick(30, function(event)
   if not storage.guides then return end
-  local full_poll = ((event.tick % 120) == 0)
   for pid, g in pairs(storage.guides) do
     local anchor = g.anchor
     if anchor then
@@ -846,6 +872,7 @@ script.on_nth_tick(30, function(event)
       elseif p.connected then
         local dx = p.position.x - anchor.x
         local dy = p.position.y - anchor.y
+        local full_poll = (((event.tick + pid * 30) % 120) == 0)
         if p.surface.index ~= anchor.surface_index or (dx * dx + dy * dy) > 64 or full_poll then
           guides.refresh_for_player(p)
         end
@@ -864,59 +891,63 @@ if prototypes.custom_input["configurable-valves-switch"] then
     if shared.PUMP_NAMES[ename] then
       local new_e, changed = core.toggle_pump_cv_mode(target, player)
       if changed and new_e and new_e.valid then
-        guides.refresh_on_surface(new_e.surface)
+        guides.schedule_refresh_on_surface(new_e.surface, new_e.position)
+        ensure_guide_tick()
+        core.sync_hover_lines(player, new_e)
+        core.refresh_hover_lines_on_surface(new_e.surface)
       end
     end
   end)
 end
 
 -- =========================================================================
--- Commands & Remote Interface (Verification + Debug Kit)
+-- Commands & Remote Interface (Gated behind cfh-enable-dev-tools startup setting)
 -- =========================================================================
 
-commands.add_command("cfh-test", "Run Compact Fluid Handling headless self-tests", function(cmd)
-  local ok = verify.run_all()
-  local player = cmd.player_index and game.get_player(cmd.player_index)
-  local msg = "[CFH-VERIFY] all_ok=" .. tostring(ok)
-  if player and player.valid then
-    player.print(msg)
-  else
-    log(msg)
-  end
-end)
+if DEV_TOOLS_ENABLED then
+  commands.add_command("cfh-test", "Run Compact Fluid Handling headless self-tests", function(cmd)
+    local player = cmd.player_index and game.get_player(cmd.player_index)
+    if player and player.valid and not player.admin then
+      player.print("Admin privileges required to run /cfh-test.")
+      return
+    end
+    local ok = verify.run_all()
+    local msg = "[CFH-VERIFY] all_ok=" .. tostring(ok)
+    if player and player.valid then
+      player.print(msg)
+    else
+      log(msg)
+    end
+  end)
 
-commands.add_command("cfh-kit", "Give test kit of Compact Fluid Handling items", function(cmd)
-  local player = cmd.player_index and game.get_player(cmd.player_index)
-  if not (player and player.valid) then return end
-  for _, t in ipairs(shared.TIERS) do
-    player.insert({ name = shared.user_item_name(t.id, "gtu"), count = 50 })
-    player.insert({ name = shared.user_item_name(t.id, "utu"), count = 50 })
-  end
-  if shared.HAS_UG_VALVE then
-    player.insert({ name = shared.VALVE_NAME, count = 20 })
-  end
-  player.insert({ name = "cfh-ug-small-pump-1", count = 20 })
-  if shared.IS_NULLIUS then
-    player.insert({ name = "cfh-ug-small-pump-2", count = 20 })
-  end
-  player.insert({ name = "pipe", count = 100 })
-  player.insert({ name = "pipe-to-ground", count = 50 })
-  if prototypes.item["chemical-plant"] then
-    player.insert({ name = "chemical-plant", count = 10 })
-  end
-end)
+  commands.add_command("cfh-kit", "Give test kit of Compact Fluid Handling items", function(cmd)
+    local player = cmd.player_index and game.get_player(cmd.player_index)
+    if not (player and player.valid) then return end
+    if not player.admin then
+      player.print("Admin privileges required to run /cfh-kit.")
+      return
+    end
+    for _, t in ipairs(shared.TIERS) do
+      player.insert({ name = shared.user_item_name(t.id, "gtu"), count = 50 })
+      player.insert({ name = shared.user_item_name(t.id, "utu"), count = 50 })
+    end
+    if shared.HAS_UG_VALVE then
+      player.insert({ name = shared.VALVE_NAME, count = 20 })
+    end
+    player.insert({ name = "cfh-ug-small-pump-1", count = 20 })
+    if shared.IS_NULLIUS then
+      player.insert({ name = "cfh-ug-small-pump-2", count = 20 })
+    end
+    player.insert({ name = "pipe", count = 100 })
+    player.insert({ name = "pipe-to-ground", count = 50 })
+    if prototypes.item["chemical-plant"] then
+      player.insert({ name = "chemical-plant", count = 10 })
+    end
+  end)
 
-commands.add_command("cfh-drag-debug", "Toggle Compact Fluid Handling drag debug logging", function(cmd)
-  local player = cmd.player_index and game.get_player(cmd.player_index)
-  if not (player and player.valid) then return end
-  storage.drag_debug = storage.drag_debug or {}
-  local next_state = not (storage.drag_debug[player.index] == true)
-  storage.drag_debug[player.index] = next_state or nil
-  player.print("[CFH-DRAG] debug=" .. tostring(next_state))
-end)
-
-remote.add_interface("compact-fluid-handling", {
-  run_tests = function()
-    return verify.run_all()
-  end,
-})
+  remote.add_interface("compact-fluid-handling", {
+    run_tests = function()
+      return verify.run_all()
+    end,
+  })
+end

@@ -8,7 +8,7 @@ for _, tier in ipairs(shared.TIERS) do
   local src = data.raw["pipe-to-ground"][tier.source_pipe]
   if src and src.fluid_box then
     local src_extent = src.fluid_box.max_pipeline_extent
-    local src_volume = src.fluid_box.volume or tier.volume
+    local src_volume = (tier.owns_source_pipes and src.fluid_box.volume) or tier.volume
     local src_res = src.resistances and util.table.deepcopy(src.resistances) or nil
 
     for _, kind in ipairs({ "gtu", "utu" }) do
