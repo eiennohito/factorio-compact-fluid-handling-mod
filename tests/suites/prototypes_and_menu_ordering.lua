@@ -1,5 +1,6 @@
 -- Prototype metadata, tier reach boundaries, capacity, menu ordering, and subgroup/filter isolation.
 
+local compat = require("compat.init")
 local shared = require("shared")
 
 local D = defines.direction
@@ -37,13 +38,13 @@ table.insert(cases, {
     local reach_ok = (gtu_d == utu_d)
       and ((not shared.HAS_UG_VALVE) or (shared.VALVE_DISTANCE == gtu_d))
       and (shared.PUMP_NAMES["cfh-ug-small-pump-1"].distance == gtu_d)
-    if shared.IS_NULLIUS then
+    if shared.PACK_ID == "nullius" then
       reach_ok = reach_ok
         and (shared.tier_distance("n1", "gtu") == 18) and (shared.tier_distance("n1", "utu") == 18)
         and (shared.tier_distance("n2", "gtu") == 24) and (shared.tier_distance("n2", "utu") == 24)
         and (shared.tier_distance("n3", "gtu") == 30) and (shared.tier_distance("n3", "utu") == 30)
         and (shared.PUMP_NAMES["cfh-ug-small-pump-2"].distance == 30)
-    else
+    elseif shared.PACK_ID == "vanilla" then
       reach_ok = reach_ok
         and (shared.tier_distance("t1", "gtu") == 13) and (shared.tier_distance("t1", "utu") == 13)
         and (shared.tier_distance("t2", "gtu") == 25) and (shared.tier_distance("t2", "utu") == 25)
@@ -66,8 +67,8 @@ table.insert(cases, {
       and (g1.get_fluid_segment_id(1) == g2.get_fluid_segment_id(1))
       and (g0_base.get_fluid_segment_id(1) ~= g3_too_far.get_fluid_segment_id(1))
 
-    local nullius_ok = true
-    if shared.IS_NULLIUS then
+    local pack_ok = true
+    if shared.PACK_ID == "nullius" then
       local r1 = game.forces.player.recipes[shared.user_item_name("n1", "gtu")]
       local r1_p = prototypes.recipe[shared.user_item_name("n1", "gtu")]
       local i1_p = prototypes.item[shared.user_item_name("n1", "gtu")]
@@ -76,13 +77,13 @@ table.insert(cases, {
       local p2 = prototypes.entity["cfh-ug-small-pump-2"]
       local pipe_src = prototypes.entity["nullius-underground-pipe-2"]
       local cfh_n1 = prototypes.entity["cfh-n1-gtu-m1"]
-      nullius_ok = (r1 ~= nil) and (r1_p ~= nil and not r1_p.hidden)
+      pack_ok = (r1 ~= nil) and (r1_p ~= nil and not r1_p.hidden)
         and (i1_p ~= nil and not i1_p.hidden)
         and (t_n1 ~= nil) and (t_p2 ~= nil) and (p2 ~= nil)
         and (pipe_src.fluidbox_prototypes[1].get_volume() == cfh_n1.fluidbox_prototypes[1].get_volume())
         and (pipe_src.get_max_health() == cfh_n1.get_max_health())
       if script.active_mods["reskins-nullius"] then
-        nullius_ok = nullius_ok and (i1_p ~= nil) and (prototypes.item["cfh-n2-gtu"] ~= nil) and (prototypes.item["cfh-n3-gtu"] ~= nil)
+        pack_ok = pack_ok and (i1_p ~= nil) and (prototypes.item["cfh-n2-gtu"] ~= nil) and (prototypes.item["cfh-n3-gtu"] ~= nil)
       end
     end
 
@@ -93,10 +94,10 @@ table.insert(cases, {
       and (gtu_item_p.stack_size == ref_pipe_item.stack_size)
       and (utu_item_p.stack_size == ref_pipe_item.stack_size)
 
-    local ok = reach_ok and boundary_ok and nullius_ok and stack_ok
+    local ok = reach_ok and boundary_ok and pack_ok and stack_ok
     return ok, string.format(
-      "reach=(%d,%d) boundary=%s nullius=%s stack=(%d==%d)",
-      gtu_d, utu_d, tostring(boundary_ok), tostring(nullius_ok),
+      "reach=(%d,%d) boundary=%s pack=%s(%s) stack=(%d==%d)",
+      gtu_d, utu_d, tostring(boundary_ok), tostring(shared.PACK_ID), tostring(pack_ok),
       gtu_item_p and gtu_item_p.stack_size or -1, ref_pipe_item and ref_pipe_item.stack_size or -1
     )
   end,
@@ -107,8 +108,8 @@ table.insert(cases, {
   description = "Vanilla Tier 2 connectors have 150 fluid volume capacity",
   run = function(ctx)
     local t2_id = ctx.t2_id
-    if shared.IS_NULLIUS then
-      return true, "skipped in Nullius"
+    if shared.PACK_ID ~= "vanilla" then
+      return true, "skipped (non-vanilla pack: " .. tostring(shared.PACK_ID) .. ")"
     end
     local p_gtu2 = prototypes.entity[shared.entity_name(t2_id, "gtu", 0)]
     local p_utu2 = prototypes.entity[shared.entity_name(t2_id, "utu", 0)]
@@ -138,7 +139,7 @@ table.insert(cases, {
     end
 
     local order_ok
-    if shared.IS_NULLIUS then
+    if shared.PACK_ID == "nullius" then
       order_ok = strictly_ordered(prototypes.item, {
           "nullius-pipe-2", "nullius-underground-pipe-2", "cfh-n1-utu", "cfh-n1-gtu",
           "nullius-pipe-3", "nullius-underground-pipe-3", "cfh-n2-utu", "cfh-n2-gtu",
@@ -155,7 +156,7 @@ table.insert(cases, {
         and strictly_ordered(prototypes.entity, {
           "nullius-small-pump-2", "cfh-ug-small-pump-1", "cfh-ug-small-pump-2", "nullius-barrel-pump-1",
         })
-    else
+    elseif shared.PACK_ID == "vanilla" then
       order_ok = strictly_ordered(prototypes.item, {
           "pipe", "pipe-to-ground", "cfh-t1-utu", "cfh-t1-gtu", "cfh-t2-utu", "cfh-t2-gtu",
           "pump", shared.VALVE_NAME, "cfh-ug-small-pump-1",
@@ -164,6 +165,8 @@ table.insert(cases, {
           "pipe", "pipe-to-ground", "cfh-t1-utu-auto", "cfh-t1-gtu-auto", "cfh-t2-utu-auto", "cfh-t2-gtu-auto",
           "pump", shared.VALVE_NAME, "cfh-ug-small-pump-1",
         })
+    else
+      order_ok = true
     end
 
     local sub_ok = true
@@ -192,8 +195,8 @@ table.insert(cases, {
           local re = prototypes.entity[shared.entity_name(tier.id, kind, m)]
           local pe = prototypes.entity[shared.preview_name(tier.id, kind, m)]
           local ci = prototypes.item[shared.cursor_item_name(tier.id, kind, m)]
-          local ci_ok = ci and (ci.group.name == "other")
-            and (ci.subgroup.name == "other" or (shared.IS_NULLIUS and ci.subgroup.name == "hidden"))
+          local hidden_subs = shared.PACK_CONFIG.defaults.hidden_item_subgroups
+          local ci_ok = ci and (ci.group.name == "other") and (hidden_subs[ci.subgroup.name] == true)
           if not (re and re.subgroup.name == "other" and pe and pe.subgroup.name == "other" and ci_ok) then
             sub_ok = false
           end
@@ -220,9 +223,11 @@ table.insert(cases, {
         assert_not_upgradable(cv_name)
       end
     end
-    for _, gn in ipairs({ "cfh-ug-pump-gauge-1-input", "cfh-ug-pump-gauge-1-output" }) do
-      local gp = prototypes.entity[gn]
-      if gp and gp.subgroup.name ~= "other" then sub_ok = false end
+    for _, pcfg in ipairs(shared.PUMPS) do
+      for _, sfx in ipairs({ "-input", "-output" }) do
+        local gp = prototypes.entity[pcfg.gauge_base .. sfx]
+        if gp and gp.subgroup.name ~= "other" then sub_ok = false end
+      end
     end
 
     local gm7_loc = prototypes.entity[shared.entity_name(t1_id, "gtu", 7)].localised_name
@@ -251,6 +256,72 @@ table.insert(cases, {
       "order=%s sub=%s up=%s name=%s decon_conn=%s decon_cv=%s",
       tostring(order_ok), tostring(sub_ok), tostring(up_ok), tostring(name_ok),
       tostring(decon_conn_ok), tostring(decon_cv_ok)
+    )
+  end,
+})
+
+table.insert(cases, {
+  name = "pack_registry_and_compat_invariants",
+  description = "Verifies compat registry metadata, active pack selection, and normalized config/prototype invariants",
+  run = function(_ctx)
+    local reg = compat.get_registry()
+    local seen_ids = {}
+    local reg_ok = (type(reg) == "table") and (#reg >= 2)
+    for _, pack in ipairs(reg) do
+      if type(pack) ~= "table"
+        or type(pack.id) ~= "string" or pack.id == ""
+        or seen_ids[pack.id]
+        or type(pack.priority) ~= "number"
+        or type(pack.matches) ~= "function"
+        or type(pack.features) ~= "table"
+        or type(pack.build) ~= "function" then
+        reg_ok = false
+        break
+      end
+      seen_ids[pack.id] = true
+    end
+
+    local expected_pack = script.active_mods["nullius"] and "nullius" or "vanilla"
+    local active_ok = (shared.IS_NULLIUS == nil)
+      and (shared.PACK ~= nil)
+      and (shared.PACK_ID == expected_pack)
+      and (type(shared.PACK_CONFIG) == "table")
+      and (#shared.TIERS >= 1)
+
+    local tiers_ok = true
+    for _, tier in ipairs(shared.TIERS) do
+      if shared.TIER_MAP[tier.id] ~= tier then tiers_ok = false end
+      if tier.next_tier ~= nil and not shared.TIER_MAP[tier.next_tier] then tiers_ok = false end
+      local g_proto = prototypes.entity[shared.entity_name(tier.id, "gtu", 0)]
+      local u_proto = prototypes.entity[shared.entity_name(tier.id, "utu", 0)]
+      if not (g_proto and u_proto) then tiers_ok = false end
+    end
+
+    local fc_ok = true
+    for _, pcfg in ipairs(shared.PUMPS) do
+      local pspec = shared.PUMP_NAMES[pcfg.name]
+      local cv_name = shared.PUMP_TO_CV[pcfg.name]
+      local fc_spec = shared.FLOW_CONTROL_ITEMS[pcfg.name]
+      if not (pspec and pspec.id == pcfg.id and pspec.tier == pcfg.tier_id
+        and cv_name and shared.CV_TO_PUMP[cv_name] == pcfg.name
+        and shared.CV_PUMP_GAUGE_BASE[cv_name] == pcfg.gauge_base
+        and fc_spec and shared.FLOW_CONTROL_AUTO_TO_REAL[fc_spec.auto] == fc_spec
+        and prototypes.entity[pcfg.name] and prototypes.item[pcfg.name]) then
+        fc_ok = false
+      end
+    end
+    if shared.HAS_UG_VALVE then
+      local vspec = shared.FLOW_CONTROL_ITEMS[shared.VALVE_NAME]
+      if not (shared.VALVE and vspec and shared.FLOW_CONTROL_AUTO_TO_REAL[vspec.auto] == vspec
+        and prototypes.entity[shared.VALVE_NAME] and prototypes.item[shared.VALVE_NAME]) then
+        fc_ok = false
+      end
+    end
+
+    local ok = reg_ok and active_ok and tiers_ok and fc_ok
+    return ok, string.format(
+      "reg=%s active=%s(%s) tiers=%s fc=%s",
+      tostring(reg_ok), tostring(active_ok), tostring(shared.PACK_ID), tostring(tiers_ok), tostring(fc_ok)
     )
   end,
 })

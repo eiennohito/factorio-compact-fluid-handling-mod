@@ -382,8 +382,8 @@ local function make_connector_variants(tier, next_tier)
   data:extend(items)
 end
 
-for idx, tier in ipairs(shared.TIERS) do
-  local next_tier = shared.TIERS[idx + 1]
+for _, tier in ipairs(shared.TIERS) do
+  local next_tier = tier.next_tier and shared.TIER_MAP[tier.next_tier] or nil
   make_connector_variants(tier, next_tier)
 end
 
@@ -391,19 +391,20 @@ end
 do
   local guide_entities = {}
   local base_ptg = data.raw["pipe-to-ground"]["pipe-to-ground"]
+  local guide_prefix = shared.PACK_CONFIG.defaults.guide_order_prefix
   if shared.ISOLATE_PIPE_TIERS then
     for _, tier in ipairs(shared.TIERS) do
       local src = clone_base_pipe_to_ground(tier)
       local gcat = shared.tier_guide_category(tier.id)
       local max_d = shared.tier_max_reach(tier.id)
       for d = 1, max_d do
-        local order_str = shared.IS_NULLIUS and ((tier.order or tier.id) .. "-z-guide-" .. tostring(d)) or nil
+        local order_str = guide_prefix and ((tier.order or tier.id) .. "-z-guide-" .. tostring(d)) or nil
         table.insert(guide_entities, make_guide_entity(shared.guide_ray_name(tier.id, d), src, d, tier.volume, order_str, gcat))
       end
     end
   else
     for d = 1, shared.MAX_CFH_REACH do
-      local order_str = shared.IS_NULLIUS and ("nullius-z-guide-" .. tostring(d)) or nil
+      local order_str = guide_prefix and (guide_prefix .. "-z-guide-" .. tostring(d)) or nil
       table.insert(guide_entities, make_guide_entity(shared.guide_ray_name(nil, d), base_ptg, d, 100, order_str, "cfh-guide"))
     end
   end
@@ -639,7 +640,7 @@ local function make_ug_pump(cfg)
     distance = cfg.distance,
     guide_cat = guide_cat,
     picture = sprites.make_pump_pictures(cfg.plate_tint, cfg.trim_tint),
-    order = cfg.order,
+    order = cfg.entity_order,
   })
 
   if has_cv then
@@ -662,8 +663,8 @@ local function make_ug_pump(cfg)
         { connection_type = "linked", flow_direction = "input",  linked_connection_id = 31112, hide_connection_info = true },
       },
     }
-    local g_in  = create_hidden_pump_gauge(cfg.gauge_base .. "-input",  true,  cfg.distance, cfg.order, pump_cat)
-    local g_out = create_hidden_pump_gauge(cfg.gauge_base .. "-output", false, cfg.distance, cfg.order, pump_cat)
+    local g_in  = create_hidden_pump_gauge(cfg.gauge_base .. "-input",  true,  cfg.distance, cfg.entity_order, pump_cat)
+    local g_out = create_hidden_pump_gauge(cfg.gauge_base .. "-output", false, cfg.distance, cfg.entity_order, pump_cat)
     data:extend({ p, p_auto, p_cv, g_in, g_out })
 
     local cv_data = data.raw["mod-data"] and data.raw["mod-data"]["mod-configurable-valves"]
@@ -680,27 +681,22 @@ local function make_ug_pump(cfg)
 end
 
 -- Underground One-Way Valve
-if shared.HAS_UG_VALVE then
-  local valve_tint_plate = shared.IS_NULLIUS
-    and { r = 0.78, g = 0.58, b = 0.44, a = 1 }
-    or  { r = 0.74, g = 0.75, b = 0.69, a = 1 }
-  local valve_tint_trim = { r = 0.96, g = 0.74, b = 0.20, a = 1 }
-
-  local valve_tier = shared.IS_NULLIUS and "n1" or "t1"
-  local valve_cat = shared.tier_connection_category(valve_tier)
-  local valve_guide_cat = shared.tier_guide_category(valve_tier)
+if shared.VALVE then
+  local vcfg = shared.VALVE
+  local valve_cat = shared.tier_connection_category(vcfg.tier_id)
+  local valve_guide_cat = shared.tier_guide_category(vcfg.tier_id)
   local valve_pc_in = {
     connection_type = "underground",
     direction = D.south,
     position = { 0, 0 },
-    max_underground_distance = shared.VALVE_DISTANCE,
+    max_underground_distance = vcfg.distance,
     flow_direction = "input-output",
   }
   local valve_pc_out = {
     connection_type = "underground",
     direction = D.north,
     position = { 0, 0 },
-    max_underground_distance = shared.VALVE_DISTANCE,
+    max_underground_distance = vcfg.distance,
     flow_direction = "output",
   }
   if valve_cat and valve_cat ~= "default" then
@@ -708,85 +704,49 @@ if shared.HAS_UG_VALVE then
     valve_pc_out.connection_category = valve_cat
   end
 
+  local valve_anims = sprites.make_valve_animations(vcfg.plate_tint, vcfg.trim_tint, nil, vcfg.regular_pipe_name)
   local valve = {
     type = "valve",
-    name = shared.VALVE_NAME,
-    icons = sprites.make_valve_icons(valve_tint_plate, valve_tint_trim),
-    localised_name = { "entity-name.cfh-ug-one-way-valve" },
-    localised_description = { "entity-description.cfh-ug-one-way-valve", tostring(shared.VALVE_DISTANCE) },
+    name = vcfg.name,
+    icons = sprites.make_valve_icons(vcfg.plate_tint, vcfg.trim_tint),
+    localised_name = vcfg.localised_name,
+    localised_description = { "entity-description.cfh-ug-one-way-valve", tostring(vcfg.distance) },
     icon_draw_specification = util.table.deepcopy(CFH_ICON_DRAW_SPEC),
     flags = { "placeable-neutral", "player-creation" },
-    minable = { mining_time = 0.2, result = shared.VALVE_NAME, count = 1 },
-    placeable_by = { { item = shared.VALVE_NAME, count = 1 } },
-    max_health = shared.IS_NULLIUS and 200 or 150,
+    minable = { mining_time = 0.2, result = vcfg.name, count = 1 },
+    placeable_by = { { item = vcfg.name, count = 1 } },
+    max_health = vcfg.max_health,
     corpse = "pipe-remnants",
     dying_explosion = "pipe-explosion",
     fast_replaceable_group = "pipe",
     collision_box = { { -0.29, -0.29 }, { 0.29, 0.29 } },
     selection_box = { { -0.5, -0.5 }, { 0.5, 0.5 } },
     mode = "one-way",
-    flow_rate = 5,
+    flow_rate = vcfg.default_flow_rate,
     show_fluid_visualization_when_in_cursor = true,
-    animations = sprites.make_valve_animations(valve_tint_plate, valve_tint_trim),
+    animations = valve_anims,
     fluid_box = {
-      volume = 200,
+      volume = vcfg.volume,
       pipe_connections = { valve_pc_in, valve_pc_out },
     },
   }
   local valve_auto = make_flow_control_cursor_tank({
-    auto_name = shared.VALVE_NAME .. "-auto",
-    real_name = shared.VALVE_NAME,
+    auto_name = vcfg.name .. "-auto",
+    real_name = vcfg.name,
     icons = valve.icons,
     localised_name = valve.localised_name,
     localised_description = valve.localised_description,
     max_health = valve.max_health,
-    volume = 200,
-    distance = shared.VALVE_DISTANCE,
+    volume = vcfg.volume,
+    distance = vcfg.distance,
     guide_cat = valve_guide_cat,
-    picture = sprites.make_valve_animations(valve_tint_plate, valve_tint_trim),
-    order = valve.order,
+    picture = util.table.deepcopy(valve_anims),
+    order = vcfg.entity_order,
   })
   data:extend({ valve, valve_auto })
 end
 
--- Underground Small Pump 1
-make_ug_pump({
-  name = "cfh-ug-small-pump-1",
-  tier_id = shared.IS_NULLIUS and "n1" or "t1",
-  source_pump = shared.IS_NULLIUS and "nullius-small-pump-1" or "pump",
-  gauge_base = "cfh-ug-pump-gauge-1",
-  distance = shared.PUMP_NAMES["cfh-ug-small-pump-1"].distance,
-  max_health = shared.IS_NULLIUS and 120 or 150,
-  volume = shared.IS_NULLIUS and 400 or 200,
-  pumping_speed = 10,
-  energy_usage = "15kW",
-  plate_tint = shared.IS_NULLIUS
-    and { r = 0.78, g = 0.56, b = 0.44, a = 1 }
-    or  { r = 0.74, g = 0.75, b = 0.69, a = 1 },
-  trim_tint = { r = 0.26, g = 0.82, b = 0.45, a = 1 },
-  localised_name = shared.IS_NULLIUS
-    and { "entity-name.cfh-ug-small-pump-t", "1" }
-    or  { "entity-name.cfh-ug-small-pump" },
-  next_upgrade = shared.IS_NULLIUS and "cfh-ug-small-pump-2" or nil,
-  order = shared.IS_NULLIUS and "nullius-dp" or nil,
-})
-
--- Underground Small Pump 2 (Nullius only, Tier 4 pipe alignment)
-if shared.IS_NULLIUS then
-  make_ug_pump({
-    name = "cfh-ug-small-pump-2",
-    tier_id = "n3",
-    source_pump = "nullius-small-pump-2",
-    gauge_base = "cfh-ug-pump-gauge-2",
-    distance = shared.PUMP_NAMES["cfh-ug-small-pump-2"].distance,
-    max_health = 180,
-    volume = 400,
-    pumping_speed = 20,
-    energy_usage = "25kW",
-    plate_tint = { r = 0.92, g = 0.88, b = 0.72, a = 1 },
-    trim_tint  = { r = 1.00, g = 0.82, b = 0.24, a = 1 },
-    localised_name = { "entity-name.cfh-ug-small-pump-t", "2" },
-    next_upgrade = nil,
-    order = "nullius-fq",
-  })
+-- Underground Small Pumps
+for _, pcfg in ipairs(shared.PUMPS) do
+  make_ug_pump(pcfg)
 end

@@ -951,14 +951,13 @@ if DEV_TOOLS_ENABLED then
     if shared.HAS_UG_VALVE then
       player.insert({ name = shared.VALVE_NAME, count = 20 })
     end
-    player.insert({ name = "cfh-ug-small-pump-1", count = 20 })
-    if shared.IS_NULLIUS then
-      player.insert({ name = "cfh-ug-small-pump-2", count = 20 })
+    for _, p in ipairs(shared.PUMPS) do
+      player.insert({ name = p.name, count = 20 })
     end
-    player.insert({ name = "pipe", count = 100 })
-    player.insert({ name = "pipe-to-ground", count = 50 })
-    if prototypes.item["chemical-plant"] then
-      player.insert({ name = "chemical-plant", count = 10 })
+    for _, extra in ipairs(shared.PACK_CONFIG.defaults.kit_extra_items or {}) do
+      if prototypes.item[extra.name] then
+        player.insert({ name = extra.name, count = extra.count })
+      end
     end
   end)
 

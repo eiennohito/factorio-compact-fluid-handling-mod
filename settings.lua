@@ -1,8 +1,11 @@
 -- Startup mod settings for Compact Fluid Handling.
 
+local compat = require("compat.init")
+local active_pack = compat.get_active_pack()
+
 local mod_settings = {}
 
-if not (mods and mods["nullius"]) then
+if active_pack.features and active_pack.features.has_ug_valve then
   table.insert(mod_settings, {
     type = "int-setting",
     name = "cfh-ug-valve-flow-rate",
@@ -30,6 +33,10 @@ if pcall(require, "tests.manifest") then
     default_value = false,
     order = "z",
   })
+end
+
+if active_pack.register_settings then
+  active_pack.register_settings(compat.detect_env(), mod_settings)
 end
 
 data:extend(mod_settings)

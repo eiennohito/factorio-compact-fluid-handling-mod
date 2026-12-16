@@ -55,7 +55,7 @@ table.insert(cases, {
       local ag_t2 = surface.create_entity({ name = shared.entity_name(t2_id, "gtu", 0), position = { 25.5, 0.5 }, direction = D.north, force = "player" })
       rp1.add_fluid(1, { name = FLUID_A, amount = 50 })
       local ag_iso = (rp1.get_fluid_segment_id(1) ~= ag_t2.get_fluid_segment_id(1))
-      if shared.IS_NULLIUS and t2.regular_pipe_item and prototypes.entity[t2.regular_pipe_item] then
+      if t2.owns_source_pipes and t2.regular_pipe_item and prototypes.entity[t2.regular_pipe_item] then
         local np1 = surface.create_entity({ name = reg_pipe, position = { 30.5, -0.5 }, force = "player" })
         local np2 = surface.create_entity({ name = t2.regular_pipe_item, position = { 30.5, 0.5 }, force = "player" })
         np1.add_fluid(1, { name = FLUID_A, amount = 50 })

@@ -1476,7 +1476,8 @@ function M.sync_overlays(entity)
     end
   elseif shared.PUMP_NAMES[ename] or shared.CV_TO_PUMP[ename] then
     if entity.direction == D.north or entity.direction == D.south then
-      local idx = ename:match("%-2") and "2" or "1"
+      local pspec = shared.PUMP_NAMES[ename]
+      local idx = (pspec and pspec.id) or "1"
       local sfx = (entity.direction == D.north) and "n" or "s"
       table.insert(draw_specs, { sprite = "cfh-ov-pump-" .. idx .. "-" .. sfx })
     end
@@ -1548,11 +1549,6 @@ function M.sync_all_overlays()
     end
   end
 end
-
-local CV_PUMP_GAUGE_BASE = {
-  ["cfh-ug-small-pump-1-cv"] = "cfh-ug-pump-gauge-1",
-  ["cfh-ug-small-pump-2-cv"] = "cfh-ug-pump-gauge-2",
-}
 
 function M.cleanup_entity_state(unit_number)
   if not unit_number then return end
@@ -1631,7 +1627,7 @@ function M.sync_hover_lines(player, target_override)
     end
   else
     local sources = {}
-    local gauge_base = CV_PUMP_GAUGE_BASE[ename]
+    local gauge_base = shared.CV_PUMP_GAUGE_BASE[ename]
     if gauge_base then
       for _, sfx in ipairs({ "-input", "-output" }) do
         local gname = gauge_base .. sfx
@@ -2662,7 +2658,7 @@ end
 
 function M.sync_cv_pump_gauges(entity)
   if not (entity and entity.valid and entity.type ~= "entity-ghost") then return end
-  local base = CV_PUMP_GAUGE_BASE[entity.name]
+  local base = shared.CV_PUMP_GAUGE_BASE[entity.name]
   if not base then return end
   local surface = entity.surface
   if not (surface and surface.valid) then return end
@@ -2680,7 +2676,7 @@ end
 function M.sync_all_cv_pump_gauges()
   if not game then return end
   local cv_names = {}
-  for cv_name in pairs(CV_PUMP_GAUGE_BASE) do
+  for cv_name in pairs(shared.CV_PUMP_GAUGE_BASE) do
     if prototypes.entity[cv_name] then
       table.insert(cv_names, cv_name)
     end
@@ -2720,9 +2716,9 @@ end
 
 function M.cleanup_mismatched_pump_gauges_at(surface, pos, active_cv_name)
   if not (surface and surface.valid and pos) then return 0 end
-  local keep_base = active_cv_name and CV_PUMP_GAUGE_BASE[active_cv_name] or nil
+  local keep_base = active_cv_name and shared.CV_PUMP_GAUGE_BASE[active_cv_name] or nil
   local removed_cfh = 0
-  for _, base in pairs(CV_PUMP_GAUGE_BASE) do
+  for _, base in pairs(shared.CV_PUMP_GAUGE_BASE) do
     if base ~= keep_base then
       for _, sfx in ipairs({ "-input", "-output" }) do
         local gname = base .. sfx
@@ -3014,22 +3010,21 @@ end
 function M.cleanup_legacy_pump_gauges()
   if not game then return 0 end
   local plain_pumps = {}
-  for _, n in ipairs({ "cfh-ug-small-pump-1", "cfh-ug-small-pump-2" }) do
-    if prototypes.entity[n] then
-      table.insert(plain_pumps, n)
+  local gauge_candidates = {
+    "valves-tiny-combinator-input",
+    "valves-tiny-combinator-output",
+  }
+  for _, p in ipairs(shared.PUMPS) do
+    if prototypes.entity[p.name] then
+      table.insert(plain_pumps, p.name)
     end
+    table.insert(gauge_candidates, p.gauge_base .. "-input")
+    table.insert(gauge_candidates, p.gauge_base .. "-output")
   end
   if #plain_pumps == 0 then return 0 end
 
   local stale_parts = {}
-  for _, n in ipairs({
-    "cfh-ug-pump-gauge-1-input",
-    "cfh-ug-pump-gauge-1-output",
-    "cfh-ug-pump-gauge-2-input",
-    "cfh-ug-pump-gauge-2-output",
-    "valves-tiny-combinator-input",
-    "valves-tiny-combinator-output",
-  }) do
+  for _, n in ipairs(gauge_candidates) do
     if prototypes.entity[n] then
       table.insert(stale_parts, n)
     end

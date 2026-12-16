@@ -7,13 +7,12 @@ local D = defines.direction
 
 M.MOD_PREFIX = "cfh-"
 
-local is_nullius = false
-if mods and mods["nullius"] then
-  is_nullius = true
-elseif script and script.active_mods and script.active_mods["nullius"] then
-  is_nullius = true
-end
-M.IS_NULLIUS = is_nullius
+local compat = require("compat.init")
+local active_pack, pack_config = compat.get_active()
+
+M.PACK = active_pack
+M.PACK_ID = active_pack.id
+M.PACK_CONFIG = pack_config
 
 local isolate_tiers = false
 if settings and settings.startup and settings.startup["cfh-isolate-pipe-tiers"] then
@@ -226,107 +225,9 @@ function M.item_cost(_kind, mask)
   return math.max(1, k - 1)
 end
 
--- Active tiers: Vanilla (t1, t2) vs Nullius (n1, n2, n3)
-if is_nullius then
-  M.TIERS = {
-    {
-      id = "n1",
-      source_pipe = "nullius-underground-pipe-2",
-      regular_pipe_item = "nullius-pipe-2",
-      connection_category = "cfh-tier-n1",
-      owns_source_pipes = true,
-      gtu_distance = 18,
-      utu_distance = 18,
-      max_health = 200,
-      volume = 400,
-      plate_tint = { r = 0.78, g = 0.56, b = 0.44, a = 1 },
-      trim_tint  = { r = 0.96, g = 0.44, b = 0.20, a = 1 },
-      arrow_tint = { r = 1.00, g = 0.78, b = 0.30, a = 1 },
-      order = "nullius-df",
-      item_order = "nullius-e",
-      tech_name = "nullius-compact-fluid-handling-1",
-      unlock_tech = "nullius-checkpoint-freshwater",
-    },
-    {
-      id = "n2",
-      source_pipe = "nullius-underground-pipe-3",
-      regular_pipe_item = "nullius-pipe-3",
-      connection_category = "cfh-tier-n2",
-      owns_source_pipes = true,
-      gtu_distance = 24,
-      utu_distance = 24,
-      max_health = 250,
-      volume = 400,
-      plate_tint = { r = 0.44, g = 0.64, b = 0.88, a = 1 },
-      trim_tint  = { r = 0.22, g = 0.86, b = 0.98, a = 1 },
-      arrow_tint = { r = 0.65, g = 0.97, b = 1.00, a = 1 },
-      order = "nullius-ek",
-      item_order = "nullius-g",
-      tech_name = "nullius-compact-fluid-handling-2",
-      unlock_tech = "nullius-checkpoint-large-tank",
-    },
-    {
-      id = "n3",
-      source_pipe = "nullius-underground-pipe-4",
-      regular_pipe_item = "nullius-pipe-4",
-      connection_category = "cfh-tier-n3",
-      owns_source_pipes = true,
-      gtu_distance = 30,
-      utu_distance = 30,
-      max_health = 300,
-      volume = 400,
-      plate_tint = { r = 0.92, g = 0.88, b = 0.72, a = 1 },
-      trim_tint  = { r = 1.00, g = 0.82, b = 0.24, a = 1 },
-      arrow_tint = { r = 1.00, g = 0.96, b = 0.68, a = 1 },
-      order = "nullius-fi",
-      item_order = "nullius-i",
-      tech_name = "nullius-compact-fluid-handling-3",
-      unlock_tech = "nullius-chemical-engineering-3",
-    },
-  }
-else
-  M.TIERS = {
-    {
-      id = "t1",
-      source_pipe = "pipe-to-ground",
-      regular_pipe_item = "pipe",
-      connection_category = "default",
-      owns_source_pipes = false,
-      gtu_distance = 13,
-      utu_distance = 13,
-      max_health = 150,
-      volume = 100,
-      plate_tint = { r = 0.74, g = 0.75, b = 0.69, a = 1 },
-      trim_tint  = { r = 0.90, g = 0.56, b = 0.22, a = 1 },
-      arrow_tint = { r = 1.00, g = 0.80, b = 0.24, a = 1 },
-      order = "a",
-      item_order = "a[pipe]-c[cfh-t1]",
-      tech_name = "cfh-fluid-handling-1",
-    },
-    {
-      id = "t2",
-      source_pipe = "pipe-to-ground",
-      regular_pipe_item = "pipe",
-      connection_category = "cfh-tier-t2",
-      owns_source_pipes = false,
-      gtu_distance = 25,
-      utu_distance = 25,
-      max_health = 250,
-      volume = 150,
-      plate_tint = { r = 0.42, g = 0.50, b = 0.62, a = 1 },
-      trim_tint  = { r = 0.24, g = 0.78, b = 0.95, a = 1 },
-      arrow_tint = { r = 0.48, g = 0.95, b = 1.00, a = 1 },
-      order = "b",
-      item_order = "a[pipe]-d[cfh-t2]",
-      tech_name = "cfh-fluid-handling-2",
-    },
-  }
-end
-
-M.TIER_MAP = {}
-for _, t in ipairs(M.TIERS) do
-  M.TIER_MAP[t.id] = t
-end
+-- Active tiers from resolved compatibility pack
+M.TIERS = pack_config.tiers
+M.TIER_MAP = pack_config.tier_map
 
 function M.tier_distance(tier_id, kind)
   local t = M.TIER_MAP[tier_id]
@@ -406,7 +307,7 @@ function M.tier_guide_category(tier_id)
   if tier_id and M.TIER_MAP[tier_id] then
     return "cfh-guide-" .. tier_id
   end
-  return M.IS_NULLIUS and "cfh-guide-base" or "cfh-guide-t1"
+  return M.PACK_CONFIG.defaults.default_guide_category
 end
 
 function M.all_custom_tier_categories()
@@ -511,56 +412,43 @@ function M.is_transient_entity(name)
   return false
 end
 
-local pump_valve_tier = is_nullius and "n1" or "t1"
-local pump1_dist = M.tier_distance(pump_valve_tier, "utu")
-local pump2_dist = M.tier_distance("n3", "utu")
+M.PUMPS = pack_config.pumps
+M.PUMP_MAP = {}
+M.PUMP_NAMES = {}
+M.PUMP_TO_CV = {}
+M.CV_TO_PUMP = {}
+M.CV_PUMP_GAUGE_BASE = {}
+M.FLOW_CONTROL_ITEMS = {}
 
-M.PUMP_NAMES = {
-  ["cfh-ug-small-pump-1"]    = { distance = pump1_dist, tier = pump_valve_tier },
-  ["cfh-ug-small-pump-1-cv"] = { distance = pump1_dist, tier = pump_valve_tier },
-  ["cfh-ug-small-pump-2"]    = { distance = pump2_dist, tier = "n3" },
-  ["cfh-ug-small-pump-2-cv"] = { distance = pump2_dist, tier = "n3" },
-}
-
-M.PUMP_TO_CV = {
-  ["cfh-ug-small-pump-1"] = "cfh-ug-small-pump-1-cv",
-  ["cfh-ug-small-pump-2"] = "cfh-ug-small-pump-2-cv",
-}
-
-M.CV_TO_PUMP = {
-  ["cfh-ug-small-pump-1-cv"] = "cfh-ug-small-pump-1",
-  ["cfh-ug-small-pump-2-cv"] = "cfh-ug-small-pump-2",
-}
-
-M.HAS_UG_VALVE = not is_nullius
-M.VALVE_NAME = "cfh-ug-one-way-valve"
-M.VALVE_DISTANCE = pump1_dist
-
-M.FLOW_CONTROL_ITEMS = {
-  ["cfh-ug-small-pump-1"] = {
-    auto = "cfh-ug-small-pump-1-auto",
-    real = "cfh-ug-small-pump-1",
+for _, p in ipairs(M.PUMPS) do
+  local cv_name = p.name .. "-cv"
+  M.PUMP_MAP[p.name] = p
+  M.PUMP_NAMES[p.name] = { id = p.id, distance = p.distance, tier = p.tier_id, gauge_base = p.gauge_base }
+  M.PUMP_NAMES[cv_name] = { id = p.id, distance = p.distance, tier = p.tier_id, gauge_base = p.gauge_base }
+  M.PUMP_TO_CV[p.name] = cv_name
+  M.CV_TO_PUMP[cv_name] = p.name
+  M.CV_PUMP_GAUGE_BASE[cv_name] = p.gauge_base
+  M.FLOW_CONTROL_ITEMS[p.name] = {
+    auto = p.name .. "-auto",
+    real = p.name,
     kind = "pump",
-    distance = pump1_dist,
-    tier = pump_valve_tier,
-  },
-}
-if M.HAS_UG_VALVE then
-  M.FLOW_CONTROL_ITEMS[M.VALVE_NAME] = {
-    auto = M.VALVE_NAME .. "-auto",
-    real = M.VALVE_NAME,
-    kind = "valve",
-    distance = M.VALVE_DISTANCE,
-    tier = pump_valve_tier,
+    distance = p.distance,
+    tier = p.tier_id,
   }
 end
-if is_nullius then
-  M.FLOW_CONTROL_ITEMS["cfh-ug-small-pump-2"] = {
-    auto = "cfh-ug-small-pump-2-auto",
-    real = "cfh-ug-small-pump-2",
-    kind = "pump",
-    distance = pump2_dist,
-    tier = "n3",
+
+M.VALVE = pack_config.valve
+M.HAS_UG_VALVE = (M.VALVE ~= nil)
+M.VALVE_NAME = (M.VALVE and M.VALVE.name) or "cfh-ug-one-way-valve"
+M.VALVE_DISTANCE = (M.VALVE and M.VALVE.distance) or 0
+
+if M.VALVE then
+  M.FLOW_CONTROL_ITEMS[M.VALVE.name] = {
+    auto = M.VALVE.name .. "-auto",
+    real = M.VALVE.name,
+    kind = "valve",
+    distance = M.VALVE.distance,
+    tier = M.VALVE.tier_id,
   }
 end
 

@@ -94,7 +94,7 @@ end
 local function resolve_source_pipe_pic(source_pipe_pictures, tier, mask_or_key, pipe_name)
   local pics = source_pipe_pictures
   if not pics and data and data.raw and data.raw.pipe then
-    local src_name = pipe_name or (tier and tier.regular_pipe_item) or "pipe"
+    local src_name = pipe_name or (tier and (tier.regular_pipe_entity or tier.regular_pipe_item)) or "pipe"
     local src_ent = data.raw.pipe[src_name] or data.raw.pipe["pipe"]
     pics = src_ent and src_ent.pictures or nil
   end
@@ -203,7 +203,6 @@ end
 
 local function build_connector_dir_sprite(tier, kind, world_mask, facing_dir, source_pictures, source_pipe_pictures)
   local layers = {}
-  local is_t2 = (tier and tier.id == "t2")
 
   if kind == "gtu" then
     table.insert(layers, tile_layer("gtu-plate-shadow.png", nil, { draw_as_shadow = true }))
@@ -211,7 +210,7 @@ local function build_connector_dir_sprite(tier, kind, world_mask, facing_dir, so
     table.insert(layers, tile_layer("gtu-plate-wear.png"))
 
     local src_pic = resolve_source_dir_pic(source_pictures, tier, facing_dir)
-    local pipe_tint = is_t2 and { r = 0.68, g = 0.78, b = 0.94, a = 1 } or nil
+    local pipe_tint = tier and tier.source_pipe_tint or nil
     if src_pic then
       append_sprite_layers(layers, src_pic, pipe_tint)
     end
@@ -236,9 +235,7 @@ local function build_connector_dir_sprite(tier, kind, world_mask, facing_dir, so
   table.insert(layers, tile_layer("hatch-pit.png"))
 
   local pipe_pic = resolve_source_pipe_pic(source_pipe_pictures, tier, world_mask)
-  local pit_pipe_tint = is_t2
-    and { r = 0.60, g = 0.70, b = 0.88, a = 1 }
-    or  { r = 0.86, g = 0.88, b = 0.90, a = 1 }
+  local pit_pipe_tint = (tier and tier.pit_pipe_tint) or { r = 0.86, g = 0.88, b = 0.90, a = 1 }
   if pipe_pic then
     local crop_mode = (conn_count == 1) and "ending" or "pipe"
     append_cropped_pipe_layers(layers, pipe_pic, pit_pipe_tint, crop_mode, world_mask)
@@ -410,7 +407,10 @@ local function make_valve_dir_anim(plate_tint, trim_tint, sfx, source_pipe_pictu
     tile_layer("hatch-shadow.png", nil, { draw_as_shadow = true }),
     tile_layer("hatch-pit.png"),
   }
-  local pipe_pic = resolve_source_pipe_pic(source_pipe_pictures, nil, pipe_key, regular_pipe_name or (shared.IS_NULLIUS and "nullius-pipe-2" or "pipe"))
+  local fallback_pipe = (shared.VALVE and shared.VALVE.regular_pipe_name)
+    or (shared.TIERS[1] and (shared.TIERS[1].regular_pipe_entity or shared.TIERS[1].regular_pipe_item))
+    or "pipe"
+  local pipe_pic = resolve_source_pipe_pic(source_pipe_pictures, nil, pipe_key, regular_pipe_name or fallback_pipe)
   if pipe_pic then
     append_cropped_pipe_layers(layers, pipe_pic, { r = 0.86, g = 0.88, b = 0.90, a = 1 }, "pipe")
   end

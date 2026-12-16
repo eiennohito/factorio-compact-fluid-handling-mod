@@ -145,9 +145,9 @@ function M.run(filter)
 
   local all_ok = td_ok and (passed == total)
   local summary = string.format(
-    "[CFH-TEST][SUMMARY] all_ok=%s passed=%d total=%d filter=%s nullius=%s cv=%s",
+    "[CFH-TEST][SUMMARY] all_ok=%s passed=%d total=%d filter=%s pack=%s cv=%s",
     tostring(all_ok), passed, total, tostring(norm_filter or "all"),
-    tostring(shared.IS_NULLIUS), tostring(script.active_mods["configurable-valves"] ~= nil)
+    tostring(shared.PACK_ID), tostring(script.active_mods["configurable-valves"] ~= nil)
   )
   print(summary)
   log(summary)

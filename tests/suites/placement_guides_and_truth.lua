@@ -107,7 +107,7 @@ table.insert(cases, {
         left_guides = left_guides + 1
       end
     end
-    local min_spawn = (shared.IS_NULLIUS and shared.ISOLATE_PIPE_TIERS) and 2 or 3
+    local min_spawn = (shared.tier_connection_category(t1_id) ~= "default") and 2 or 3
     local ok = proto_cat_ok and vg.valid and vb.valid and vc.valid and spawned_cnt >= min_spawn and left_guides == 0
     return ok, string.format("cat=%s spawned=%d left=%d", tostring(proto_cat_ok), spawned_cnt, left_guides)
   end,

@@ -25,10 +25,13 @@ table.insert(cases, {
       actual_rate = v_proto and v_proto.get_valve_flow_rate() or -1
       local setting_rate = settings.startup["cfh-ug-valve-flow-rate"] and settings.startup["cfh-ug-valve-flow-rate"].value or 0
       local exp_rate = 5
+      local src_valve = shared.VALVE and shared.VALVE.source_valve
       if setting_rate > 0 then
         exp_rate = setting_rate / 60
-      elseif shared.IS_NULLIUS and prototypes.entity["nullius-one-way-valve"] then
-        exp_rate = prototypes.entity["nullius-one-way-valve"].get_valve_flow_rate()
+      elseif src_valve and prototypes.entity[src_valve] then
+        exp_rate = prototypes.entity[src_valve].get_valve_flow_rate()
+      elseif shared.VALVE and shared.VALVE.default_flow_rate then
+        exp_rate = shared.VALVE.default_flow_rate
       end
       local rate_ok = (math.abs(actual_rate - exp_rate) < 0.001)
       valve_ok = v_in.valid and v_ent.valid and v_out.valid and (v_ent.type == "valve") and (#v_neighbors == 2) and rate_ok
@@ -140,15 +143,10 @@ table.insert(cases, {
     local t1_id = ctx.t1_id
 
     local pump_cv_ok = true
-    local g1i = prototypes.entity["cfh-ug-pump-gauge-1-input"]
-    local g1o = prototypes.entity["cfh-ug-pump-gauge-1-output"]
-    if not (g1i and g1i.two_direction_only == false and g1o and g1o.two_direction_only == false) then
-      pump_cv_ok = false
-    end
-    if shared.IS_NULLIUS then
-      local g2i = prototypes.entity["cfh-ug-pump-gauge-2-input"]
-      local g2o = prototypes.entity["cfh-ug-pump-gauge-2-output"]
-      if not (g2i and g2i.two_direction_only == false and g2o and g2o.two_direction_only == false) then
+    for _, pcfg in ipairs(shared.PUMPS) do
+      local gi = prototypes.entity[pcfg.gauge_base .. "-input"]
+      local go = prototypes.entity[pcfg.gauge_base .. "-output"]
+      if not (gi and gi.two_direction_only == false and go and go.two_direction_only == false) then
         pump_cv_ok = false
       end
     end
@@ -200,7 +198,7 @@ table.insert(cases, {
     local reg_cv_targets = {
       { name = "configurable-valve", pos = { 75.5, 0.0 } },
     }
-    if shared.IS_NULLIUS then
+    if shared.PACK_ID == "nullius" then
       table.insert(reg_cv_targets, { name = "nullius-togglable-small-pump-1", pos = { 79.5, 0.5 } })
       table.insert(reg_cv_targets, { name = "nullius-togglable-pump-1", pos = { 83.5, 0.0 } })
     end
@@ -267,12 +265,12 @@ table.insert(cases, {
     local inv = player.get_main_inventory()
     local cs = player.cursor_stack
 
-    local fc_names = { "cfh-ug-small-pump-1" }
+    local fc_names = {}
+    for _, pcfg in ipairs(shared.PUMPS) do
+      table.insert(fc_names, pcfg.name)
+    end
     if shared.HAS_UG_VALVE then
       table.insert(fc_names, shared.VALVE_NAME)
-    end
-    if shared.IS_NULLIUS then
-      table.insert(fc_names, "cfh-ug-small-pump-2")
     end
 
     local proto_ok = true
@@ -369,7 +367,7 @@ table.insert(cases, {
     end
 
     local tier_iso_ok = true
-    if shared.IS_NULLIUS and prototypes.item["cfh-ug-small-pump-2"] then
+    if shared.PACK_ID == "nullius" and prototypes.item["cfh-ug-small-pump-2"] then
       local t3_id = shared.TIERS[3] and shared.TIERS[3].id or nil
       local p2_fc = shared.FLOW_CONTROL_ITEMS["cfh-ug-small-pump-2"]
       local r_p2 = prototypes.recipe["cfh-ug-small-pump-2"]

@@ -1,6 +1,7 @@
 -- Data-final-fixes stage: dynamically sync item stack sizes, valve flow rate,
 -- pipe_covers, and Artisanal Reskins palettes/tier labels after all mods have run.
 
+local compat = require("compat.init")
 local shared = require("shared")
 local sprites = require("prototypes.sprites")
 
@@ -16,24 +17,22 @@ for _, tier in ipairs(shared.TIERS) do
   end
 end
 
-local valve_item = data.raw.item[shared.VALVE_NAME]
+local valve_item = shared.VALVE and data.raw.item and data.raw.item[shared.VALVE.name] or nil
 if valve_item then
-  local src = (shared.IS_NULLIUS and data.raw.item["nullius-one-way-valve"]) or data.raw.item["pipe"]
+  local fallback_pipe_item = shared.TIERS[1] and shared.TIERS[1].regular_pipe_item or "pipe"
+  local src = (shared.VALVE.source_valve and data.raw.item[shared.VALVE.source_valve])
+    or data.raw.item[fallback_pipe_item]
+    or data.raw.item["pipe"]
   if src and src.stack_size then
     valve_item.stack_size = src.stack_size
   end
 end
 
-local pump_pairs = {
-  { cfh = "cfh-ug-small-pump-1", nullius = "nullius-small-pump-1", vanilla = "pump" },
-  { cfh = "cfh-ug-small-pump-2", nullius = "nullius-small-pump-2", vanilla = "pump" },
-}
-
-for _, pair in ipairs(pump_pairs) do
-  local item = data.raw.item[pair.cfh]
+for _, pcfg in ipairs(shared.PUMPS) do
+  local item = data.raw.item and data.raw.item[pcfg.name]
   if item then
-    local src = (shared.IS_NULLIUS and data.raw.item[pair.nullius])
-      or data.raw.item[pair.vanilla]
+    local src = (pcfg.source_pump and data.raw.item[pcfg.source_pump])
+      or data.raw.item["pump"]
       or data.raw.item["pipe"]
     if src and src.stack_size then
       item.stack_size = src.stack_size
@@ -41,18 +40,19 @@ for _, pair in ipairs(pump_pairs) do
   end
 end
 
-local valve_entity = data.raw.valve and data.raw.valve[shared.VALVE_NAME]
+local valve_entity = shared.VALVE and data.raw.valve and data.raw.valve[shared.VALVE.name] or nil
 if valve_entity then
   local setting = settings.startup["cfh-ug-valve-flow-rate"]
   local override_per_sec = setting and setting.value or 0
   if override_per_sec > 0 then
     valve_entity.flow_rate = override_per_sec / 60
   else
-    local src_valve = shared.IS_NULLIUS and data.raw.valve["nullius-one-way-valve"] or nil
+    local src_name = shared.VALVE.source_valve
+    local src_valve = src_name and data.raw.valve and data.raw.valve[src_name] or nil
     if src_valve and src_valve.flow_rate then
       valve_entity.flow_rate = src_valve.flow_rate
     else
-      valve_entity.flow_rate = 300 / 60
+      valve_entity.flow_rate = shared.VALVE.default_flow_rate or (300 / 60)
     end
   end
 end
@@ -65,7 +65,8 @@ for _, tier in ipairs(shared.TIERS) do
   local src_ptg = data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][tier.source_pipe]
   local covers = src_ptg and src_ptg.fluid_box and src_ptg.fluid_box.pipe_covers
   local src_pics = src_ptg and src_ptg.pictures
-  local src_pipe = tier.regular_pipe_item and data.raw.pipe and data.raw.pipe[tier.regular_pipe_item]
+  local reg_pipe_name = tier.regular_pipe_entity or tier.regular_pipe_item
+  local src_pipe = reg_pipe_name and data.raw.pipe and data.raw.pipe[reg_pipe_name]
   local src_pipe_pics = src_pipe and src_pipe.pictures
 
   if covers or src_pics or src_pipe_pics then
@@ -153,27 +154,24 @@ for _, t in ipairs(shared.TIERS) do
   final_tier_arrow_tints[t.id] = util.table.deepcopy(t.arrow_tint)
 end
 
-local final_valve_trim = { r = 0.96, g = 0.74, b = 0.20, a = 1 }
-local final_pump_trims = {
-  ["1"] = { r = 0.26, g = 0.82, b = 0.45, a = 1 },
-}
-if shared.IS_NULLIUS then
-  final_pump_trims["2"] = { r = 1.00, g = 0.82, b = 0.24, a = 1 }
+local final_valve_trim = shared.VALVE and util.table.deepcopy(shared.VALVE.trim_tint) or nil
+local final_pump_trims = {}
+for _, pcfg in ipairs(shared.PUMPS) do
+  final_pump_trims[pcfg.id] = util.table.deepcopy(pcfg.trim_tint)
 end
 
-if valve_entity then
-  local v_plate = shared.IS_NULLIUS
-    and { r = 0.78, g = 0.58, b = 0.44, a = 1 }
-    or  { r = 0.74, g = 0.75, b = 0.69, a = 1 }
-  valve_entity.animations = sprites.make_valve_animations(v_plate, final_valve_trim)
-  local valve_auto = data.raw["storage-tank"] and data.raw["storage-tank"][shared.VALVE_NAME .. "-auto"]
+if shared.VALVE and valve_entity then
+  local vcfg = shared.VALVE
+  local v_anims = sprites.make_valve_animations(vcfg.plate_tint, final_valve_trim, nil, vcfg.regular_pipe_name)
+  valve_entity.animations = v_anims
+  local valve_auto = data.raw["storage-tank"] and data.raw["storage-tank"][vcfg.name .. "-auto"]
   if valve_auto and valve_auto.pictures then
-    valve_auto.pictures.picture = sprites.make_valve_animations(v_plate, final_valve_trim)
+    valve_auto.pictures.picture = util.table.deepcopy(v_anims)
   end
 end
 
 -- =========================================================================
--- Artisanal Reskins compatibility (reskins-framework / reskins-nullius)
+-- Artisanal Reskins compatibility (reskins-framework / pack reskin addons)
 -- =========================================================================
 
 if mods["reskins-framework"] then
@@ -220,32 +218,24 @@ if mods["reskins-framework"] then
     return icons
   end
 
-  local NULLIUS_RESKIN_TIERS = {
-    n1 = { default_tier = 2, plate_tint = { r = 0.84, g = 0.86, b = 0.90, a = 1 }, arrow_boost = 0.28 },
-    n2 = { default_tier = 3, plate_tint = { r = 0.34, g = 0.62, b = 0.94, a = 1 }, arrow_boost = 0.42 },
-    n3 = { default_tier = 4, plate_tint = { r = 0.56, g = 0.54, b = 0.50, a = 1 }, arrow_boost = 0.28 },
-  }
-
-  local VANILLA_RESKIN_TIERS = {
-    t1 = { default_tier = 1, arrow_boost = 0.30 },
-    t2 = { default_tier = 2, arrow_boost = 0.30 },
-  }
-
-  local use_nullius_reskin = shared.IS_NULLIUS and (mods["reskins-nullius"] ~= nil)
   for _, tier in ipairs(shared.TIERS) do
-    local spec = use_nullius_reskin and NULLIUS_RESKIN_TIERS[tier.id] or ((not shared.IS_NULLIUS) and VANILLA_RESKIN_TIERS[tier.id] or nil)
-    if spec then
-      local reskins_tier = resolve_tier_number(tier.regular_pipe_item, spec.default_tier)
+    local spec = tier.reskin
+    if spec and ((not spec.required_mod) or mods[spec.required_mod]) then
+      local ref_pipe = spec.ref_pipe or tier.regular_pipe_entity or tier.regular_pipe_item
+      local reskins_tier = resolve_tier_number(ref_pipe, spec.default_tier)
       local trim_tint = normalize_color(rf_tiers.get_tint(reskins_tier))
       local plate_tint = spec.plate_tint or tier.plate_tint
-      local arrow_tint = brighten_color(trim_tint, spec.arrow_boost)
+      local arrow_tint = brighten_color(trim_tint, spec.arrow_boost or 0.30)
       local palette_tier = {
         id = tier.id,
         source_pipe = tier.source_pipe,
         regular_pipe_item = tier.regular_pipe_item,
+        regular_pipe_entity = tier.regular_pipe_entity,
         plate_tint = plate_tint,
         trim_tint = trim_tint,
         arrow_tint = arrow_tint,
+        source_pipe_tint = tier.source_pipe_tint,
+        pit_pipe_tint = tier.pit_pipe_tint,
       }
       final_tier_arrow_tints[tier.id] = util.table.deepcopy(arrow_tint)
 
@@ -320,28 +310,25 @@ if mods["reskins-framework"] then
     end
   end
 
-  if use_nullius_reskin then
-    -- Reskin Underground Small Pumps 1 & 2 (Aluminum Tier 2 / Titanium-Tungsten Tier 4)
-    local nullius_pumps = {
-      { idx = "1", name = "cfh-ug-small-pump-1", ref_pipe = "nullius-pipe-2", default_tier = 2, plate_tint = { r = 0.84, g = 0.86, b = 0.90, a = 1 } },
-      { idx = "2", name = "cfh-ug-small-pump-2", ref_pipe = "nullius-pipe-4", default_tier = 4, plate_tint = { r = 0.56, g = 0.54, b = 0.50, a = 1 } },
-    }
-    for _, pcfg in ipairs(nullius_pumps) do
-      local ptier = resolve_tier_number(pcfg.ref_pipe, pcfg.default_tier)
+  for _, pcfg in ipairs(shared.PUMPS) do
+    local rspec = pcfg.reskin
+    if rspec and ((not rspec.required_mod) or mods[rspec.required_mod]) then
+      local ptier = resolve_tier_number(rspec.ref_pipe, rspec.default_tier)
       local ptrim = normalize_color(rf_tiers.get_tint(ptier))
-      final_pump_trims[pcfg.idx] = util.table.deepcopy(ptrim)
-      local picons = maybe_label_icons(sprites.make_pump_icons(pcfg.plate_tint, ptrim), ptier, false)
+      local plate_tint = rspec.plate_tint or pcfg.plate_tint
+      final_pump_trims[pcfg.id] = util.table.deepcopy(ptrim)
+      local picons = maybe_label_icons(sprites.make_pump_icons(plate_tint, ptrim), ptier, false)
       for _, ep_name in ipairs({ pcfg.name, pcfg.name .. "-cv" }) do
         local pe = data.raw.pump and data.raw.pump[ep_name]
         if pe then
-          pe.animations = sprites.make_pump_animations(pcfg.plate_tint, ptrim)
+          pe.animations = sprites.make_pump_animations(plate_tint, ptrim)
           pe.icons = util.table.deepcopy(picons)
         end
       end
       local pe_auto = data.raw["storage-tank"] and data.raw["storage-tank"][pcfg.name .. "-auto"]
       if pe_auto then
         if pe_auto.pictures then
-          pe_auto.pictures.picture = sprites.make_pump_pictures(pcfg.plate_tint, ptrim)
+          pe_auto.pictures.picture = sprites.make_pump_pictures(plate_tint, ptrim)
         end
         pe_auto.icons = util.table.deepcopy(picons)
       end
@@ -407,10 +394,17 @@ if shared.ISOLATE_PIPE_TIERS then
   for _, tier in ipairs(shared.TIERS) do
     local cat = shared.tier_connection_category(tier.id)
     if tier.owns_source_pipes and cat ~= "default" then
-      local reg = tier.regular_pipe_item and data.raw.pipe and data.raw.pipe[tier.regular_pipe_item]
-      local ptg = tier.source_pipe and data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][tier.source_pipe]
-      for _, ent in ipairs({ reg, ptg }) do
-        if ent and ent.fluid_box and ent.fluid_box.pipe_connections then
+      local targets = {}
+      for _, pname in ipairs(tier.owned_pipes or {}) do
+        local reg = data.raw.pipe and data.raw.pipe[pname]
+        if reg then table.insert(targets, reg) end
+      end
+      for _, ugname in ipairs(tier.owned_ug_pipes or {}) do
+        local ptg = data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][ugname]
+        if ptg then table.insert(targets, ptg) end
+      end
+      for _, ent in ipairs(targets) do
+        if ent.fluid_box and ent.fluid_box.pipe_connections then
           for _, pc in ipairs(ent.fluid_box.pipe_connections) do
             if pc.connection_type == nil or pc.connection_type == "normal" or pc.connection_type == "underground" then
               pc.connection_category = cat
@@ -497,3 +491,5 @@ if shared.ISOLATE_PIPE_TIERS then
     end
   end
 end
+
+compat.run_hook("on_data_final_fixes", { shared = shared, sprites = sprites })

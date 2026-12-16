@@ -1,7 +1,20 @@
--- Data-updates stage: synchronize Nullius pipeline extents, resistances,
--- pump energy/speeds (updated by Nullius override.lua), and tech unlocks.
+-- Data-updates stage: synchronize source pipeline extents, resistances,
+-- pump energy/speeds, and tech unlocks for the active compatibility pack.
 
+local compat = require("compat.init")
 local shared = require("shared")
+
+local function add_recipe_unlock(tech_name, recipe_name)
+  local tech = tech_name and data.raw.technology and data.raw.technology[tech_name]
+  if not tech then return end
+  tech.effects = tech.effects or {}
+  for _, eff in ipairs(tech.effects) do
+    if eff.type == "unlock-recipe" and eff.recipe == recipe_name then
+      return
+    end
+  end
+  table.insert(tech.effects, { type = "unlock-recipe", recipe = recipe_name })
+end
 
 -- Sync connector fluid_box extent & resistances from source_pipe for every tier.
 for _, tier in ipairs(shared.TIERS) do
@@ -38,20 +51,23 @@ for _, tier in ipairs(shared.TIERS) do
       end
     end
   end
+
+  if tier.unlock_in_tech then
+    add_recipe_unlock(tier.unlock_in_tech, shared.user_item_name(tier.id, "gtu"))
+    add_recipe_unlock(tier.unlock_in_tech, shared.user_item_name(tier.id, "utu"))
+  end
 end
 
-if shared.IS_NULLIUS then
-  -- Sync Nullius underground pump stats with nullius-small-pump-1 / -2 and pipe tier extents
-  local pump_pairs = {
-    { cfh = "cfh-ug-small-pump-1", src = "nullius-small-pump-1", ug_pipe = "nullius-underground-pipe-2", tech = "nullius-pumping-2" },
-    { cfh = "cfh-ug-small-pump-2", src = "nullius-small-pump-2", ug_pipe = "nullius-underground-pipe-4", tech = "nullius-pumping-3" },
-  }
+if shared.VALVE and shared.VALVE.unlock_in_tech then
+  add_recipe_unlock(shared.VALVE.unlock_in_tech, shared.VALVE.name)
+end
 
-  for _, pair in ipairs(pump_pairs) do
-    local s = data.raw.pump[pair.src]
-    local ug = pair.ug_pipe and data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][pair.ug_pipe] or nil
-    for _, pname in ipairs({ pair.cfh, pair.cfh .. "-cv", pair.cfh .. "-auto" }) do
-      local p = data.raw.pump[pname] or (data.raw["storage-tank"] and data.raw["storage-tank"][pname])
+for _, pcfg in ipairs(shared.PUMPS) do
+  if pcfg.sync_from_source and pcfg.source_pump then
+    local s = data.raw.pump and data.raw.pump[pcfg.source_pump]
+    local ug = pcfg.sync_extent_pipe and data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][pcfg.sync_extent_pipe] or nil
+    for _, pname in ipairs({ pcfg.name, pcfg.name .. "-cv", pcfg.name .. "-auto" }) do
+      local p = (data.raw.pump and data.raw.pump[pname]) or (data.raw["storage-tank"] and data.raw["storage-tank"][pname])
       if p and s then
         p.max_health = s.max_health or p.max_health
         if p.type == "pump" then
@@ -77,20 +93,11 @@ if shared.IS_NULLIUS then
         end
       end
     end
+  end
 
-    local tech = data.raw.technology[pair.tech]
-    if tech then
-      tech.effects = tech.effects or {}
-      local already = false
-      for _, eff in ipairs(tech.effects) do
-        if eff.type == "unlock-recipe" and eff.recipe == pair.cfh then
-          already = true
-          break
-        end
-      end
-      if not already then
-        table.insert(tech.effects, { type = "unlock-recipe", recipe = pair.cfh })
-      end
-    end
+  if pcfg.unlock_in_tech then
+    add_recipe_unlock(pcfg.unlock_in_tech, pcfg.name)
   end
 end
+
+compat.run_hook("on_data_updates", { shared = shared })
