@@ -4,8 +4,9 @@ local shared = require("shared")
 local core = require("scripts.core")
 local guides = require("scripts.guides")
 
-local DEV_TOOLS_ENABLED = settings.startup["cfh-enable-dev-tools"] and settings.startup["cfh-enable-dev-tools"].value == true
-local verify = DEV_TOOLS_ENABLED and require("scripts.verify") or nil
+local HAS_TESTS = pcall(require, "tests.manifest")
+local DEV_TOOLS_ENABLED = HAS_TESTS and settings.startup["cfh-enable-dev-tools"] and settings.startup["cfh-enable-dev-tools"].value == true
+local test_runner = DEV_TOOLS_ENABLED and require("tests.runner") or nil
 
 local D = defines.direction
 
@@ -905,14 +906,30 @@ end
 -- =========================================================================
 
 if DEV_TOOLS_ENABLED then
-  commands.add_command("cfh-test", "Run Compact Fluid Handling headless self-tests", function(cmd)
+  commands.add_command("cfh-test", "Run Compact Fluid Handling tests (/cfh-test [filter|list])", function(cmd)
     local player = cmd.player_index and game.get_player(cmd.player_index)
     if player and player.valid and not player.admin then
       player.print("Admin privileges required to run /cfh-test.")
       return
     end
-    local ok = verify.run_all()
-    local msg = "[CFH-VERIFY] all_ok=" .. tostring(ok)
+    local param = cmd.parameter and cmd.parameter:match("^%s*(.-)%s*$") or ""
+    if param == "list" then
+      local text = test_runner.format_list()
+      if player and player.valid then
+        player.print(text)
+      else
+        print(text)
+        log(text)
+      end
+      return
+    end
+    local filter = (param ~= "") and param or nil
+    local ok, results = test_runner.run(filter)
+    local passed = 0
+    for _, r in ipairs(results) do
+      if r.ok then passed = passed + 1 end
+    end
+    local msg = string.format("[CFH-TEST] all_ok=%s passed=%d/%d", tostring(ok), passed, #results)
     if player and player.valid then
       player.print(msg)
     else
@@ -946,8 +963,11 @@ if DEV_TOOLS_ENABLED then
   end)
 
   remote.add_interface("compact-fluid-handling", {
-    run_tests = function()
-      return verify.run_all()
+    run_tests = function(filter)
+      return test_runner.run(filter)
+    end,
+    list_tests = function()
+      return test_runner.list()
     end,
   })
 end

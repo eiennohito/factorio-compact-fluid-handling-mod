@@ -22,12 +22,14 @@ table.insert(mod_settings, {
   order = "b",
 })
 
-table.insert(mod_settings, {
-  type = "bool-setting",
-  name = "cfh-enable-dev-tools",
-  setting_type = "startup",
-  default_value = false,
-  order = "z",
-})
+if pcall(require, "tests.manifest") then
+  table.insert(mod_settings, {
+    type = "bool-setting",
+    name = "cfh-enable-dev-tools",
+    setting_type = "startup",
+    default_value = false,
+    order = "z",
+  })
+end
 
 data:extend(mod_settings)
