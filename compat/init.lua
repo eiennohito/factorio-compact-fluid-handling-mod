@@ -81,6 +81,8 @@ function M.normalize_config(pack, raw_cfg, _env)
     default_guide_category = raw_defaults.default_guide_category,
     hidden_item_subgroups = raw_defaults.hidden_item_subgroups and copy_table(raw_defaults.hidden_item_subgroups) or { other = true },
     kit_extra_items = raw_defaults.kit_extra_items and copy_table(raw_defaults.kit_extra_items) or {},
+    patch_non_pipe_entities = (raw_defaults.patch_non_pipe_entities ~= false),
+    cross_tier_categories = raw_defaults.cross_tier_categories and shallow_copy_array(raw_defaults.cross_tier_categories) or nil,
   }
 
   local raw_tiers = raw_cfg.tiers or {}

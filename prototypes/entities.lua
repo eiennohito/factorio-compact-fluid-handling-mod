@@ -26,7 +26,7 @@ local function build_pipe_connections(kind, local_mask, ug_distance, ug_category
       nc.flow_direction = flow_dir
     end
     if normal_category and normal_category ~= "default" then
-      nc.connection_category = normal_category
+      nc.connection_category = util.table.deepcopy(normal_category)
     end
     table.insert(conns, nc)
   end
@@ -43,7 +43,7 @@ local function build_pipe_connections(kind, local_mask, ug_distance, ug_category
         c.flow_direction = flow_dir
       end
       if ug_category and ug_category ~= "default" then
-        c.connection_category = ug_category
+        c.connection_category = util.table.deepcopy(ug_category)
       end
       table.insert(conns, c)
     end
@@ -402,6 +402,10 @@ do
         table.insert(guide_entities, make_guide_entity(shared.guide_ray_name(tier.id, d), src, d, tier.volume, order_str, gcat))
       end
     end
+    for d = 1, shared.MAX_CFH_REACH do
+      local order_str = guide_prefix and (guide_prefix .. "-z-guide-" .. tostring(d)) or nil
+      table.insert(guide_entities, make_guide_entity(shared.guide_ray_name(nil, d), base_ptg, d, 100, order_str, "cfh-guide"))
+    end
   else
     for d = 1, shared.MAX_CFH_REACH do
       local order_str = guide_prefix and (guide_prefix .. "-z-guide-" .. tostring(d)) or nil
@@ -429,7 +433,7 @@ local function create_hidden_pump_gauge(gauge_name, is_input, reach, order_str, 
       flow_direction = "input-output",
     }
     if ug_cat and ug_cat ~= "default" then
-      ug_conn.connection_category = ug_cat
+      ug_conn.connection_category = util.table.deepcopy(ug_cat)
     end
     pipe_conns = {
       ug_conn,
@@ -449,7 +453,7 @@ local function create_hidden_pump_gauge(gauge_name, is_input, reach, order_str, 
       flow_direction = "input-output",
     }
     if ug_cat and ug_cat ~= "default" then
-      ug_conn.connection_category = ug_cat
+      ug_conn.connection_category = util.table.deepcopy(ug_cat)
     end
     pipe_conns = {
       {
@@ -570,17 +574,19 @@ end
 
 local function make_ug_pump(cfg)
   local src_pump = data.raw.pump[cfg.source_pump] or data.raw.pump["pump"]
-  local pump_cat = shared.tier_connection_category(cfg.tier_id)
-  local guide_cat = shared.tier_guide_category(cfg.tier_id)
+  local guide_cat = shared.flow_control_guide_category(cfg)
+  local pump_icons = sprites.make_pump_icons(cfg.plate_tint, cfg.trim_tint)
+  local pump_loc_desc = { "entity-description.cfh-ug-pump", tostring(cfg.distance) }
+  local variants = shared.flow_control_variants(cfg)
 
   local function build_pump_base(name)
     local p = util.table.deepcopy(src_pump)
     p.name = name
-    p.icons = sprites.make_pump_icons(cfg.plate_tint, cfg.trim_tint)
+    p.icons = util.table.deepcopy(pump_icons)
     p.icon = nil
     p.icon_size = nil
     p.localised_name = cfg.localised_name
-    p.localised_description = { "entity-description.cfh-ug-pump", tostring(cfg.distance) }
+    p.localised_description = pump_loc_desc
     p.icon_draw_specification = util.table.deepcopy(CFH_ICON_DRAW_SPEC)
     p.flags = { "placeable-neutral", "player-creation" }
     p.minable = { mining_time = 0.2, result = cfg.name, count = 1 }
@@ -602,40 +608,32 @@ local function make_ug_pump(cfg)
     return p
   end
 
-  -- Plain "just pump" prototype: direct underground South (input) and North (output) connections,
-  -- NOT registered in mod-configurable-valves so default placement is a plain powered pump with native I-guides.
-  local p = build_pump_base(cfg.name)
-  local pc_in = {
-    connection_type = "underground",
-    direction = D.south,
-    position = { 0, 0 },
-    max_underground_distance = cfg.distance,
-    flow_direction = "input",
-  }
-  local pc_out = {
-    connection_type = "underground",
-    direction = D.north,
-    position = { 0, 0 },
-    max_underground_distance = cfg.distance,
-    flow_direction = "output",
-  }
-  if pump_cat and pump_cat ~= "default" then
-    pc_in.connection_category = pump_cat
-    pc_out.connection_category = pump_cat
+  local all_sibling_names = {}
+  for _, v in ipairs(variants) do
+    table.insert(all_sibling_names, v.name)
+    if has_cv then
+      table.insert(all_sibling_names, v.cv_name)
+    end
   end
-  p.fluid_box = {
-    volume = cfg.volume,
-    pipe_connections = { pc_in, pc_out },
-  }
+
+  local function pastable_others(self_name)
+    local list = {}
+    for _, n in ipairs(all_sibling_names) do
+      if n ~= self_name then
+        table.insert(list, n)
+      end
+    end
+    return list
+  end
 
   local p_auto = make_flow_control_cursor_tank({
     auto_name = cfg.name .. "-auto",
     real_name = cfg.name,
-    icons = p.icons,
-    localised_name = p.localised_name,
-    localised_description = p.localised_description,
+    icons = pump_icons,
+    localised_name = cfg.localised_name,
+    localised_description = pump_loc_desc,
     max_health = cfg.max_health,
-    resistances = p.resistances,
+    resistances = src_pump and src_pump.resistances or nil,
     volume = cfg.volume,
     distance = cfg.distance,
     guide_cat = guide_cat,
@@ -643,107 +641,171 @@ local function make_ug_pump(cfg)
     order = cfg.entity_order,
   })
 
-  if has_cv then
-    local cv_name = cfg.name .. "-cv"
-    local p_cv = build_pump_base(cv_name)
-    p_cv.flags = { "placeable-neutral", "player-creation", "not-upgradable" }
-    p_cv.hidden = true
-    p_cv.hidden_in_factoriopedia = true
-    p_cv.factoriopedia_alternative = cfg.name
-    p_cv.deconstruction_alternative = cfg.name
-    p_cv.subgroup = "other"
-    p_cv.order = "cfh-z-cv-" .. cfg.name
-    p_cv.next_upgrade = nil
-    p_cv.additional_pastable_entities = { cfg.name }
-    p.additional_pastable_entities = { cv_name }
-    p_cv.fluid_box = {
-      volume = cfg.volume,
-      pipe_connections = {
-        { connection_type = "linked", flow_direction = "output", linked_connection_id = 31114, hide_connection_info = true },
-        { connection_type = "linked", flow_direction = "input",  linked_connection_id = 31112, hide_connection_info = true },
-      },
-    }
-    local g_in  = create_hidden_pump_gauge(cfg.gauge_base .. "-input",  true,  cfg.distance, cfg.entity_order, pump_cat)
-    local g_out = create_hidden_pump_gauge(cfg.gauge_base .. "-output", false, cfg.distance, cfg.entity_order, pump_cat)
-    data:extend({ p, p_auto, p_cv, g_in, g_out })
+  local to_extend = { p_auto }
+  local cv_data = has_cv and data.raw["mod-data"] and data.raw["mod-data"]["mod-configurable-valves"] or nil
 
-    local cv_data = data.raw["mod-data"] and data.raw["mod-data"]["mod-configurable-valves"]
-    if cv_data and cv_data.data and cv_data.data.valves then
-      cv_data.data.valves[cv_name] = {
-        name = cv_name,
-        gauge_name = cfg.gauge_base,
-        ignore_techs = true,
-      }
+  for _, v in ipairs(variants) do
+    -- Plain "just pump" prototype: direct underground South (input) and North (output) connections,
+    -- NOT registered in mod-configurable-valves so default placement is a plain powered pump with native I-guides.
+    local p = build_pump_base(v.name)
+    local pc_in = {
+      connection_type = "underground",
+      direction = D.south,
+      position = { 0, 0 },
+      max_underground_distance = cfg.distance,
+      flow_direction = "input",
+    }
+    local pc_out = {
+      connection_type = "underground",
+      direction = D.north,
+      position = { 0, 0 },
+      max_underground_distance = cfg.distance,
+      flow_direction = "output",
+    }
+    if v.in_cat and v.in_cat ~= "default" then
+      pc_in.connection_category = v.in_cat
     end
-  else
-    data:extend({ p, p_auto })
+    if v.out_cat and v.out_cat ~= "default" then
+      pc_out.connection_category = v.out_cat
+    end
+    p.fluid_box = {
+      volume = cfg.volume,
+      pipe_connections = { pc_in, pc_out },
+    }
+    p.next_upgrade = cfg.next_upgrade and shared.flow_control_variant_name(cfg.next_upgrade, v.in_cat, v.out_cat, false) or nil
+    p.additional_pastable_entities = pastable_others(v.name)
+    if not v.is_canonical then
+      p.flags = { "placeable-neutral", "player-creation", "not-in-made-in" }
+      p.hidden = true
+      p.hidden_in_factoriopedia = true
+      p.factoriopedia_alternative = cfg.name
+      p.deconstruction_alternative = cfg.name
+      p.subgroup = "other"
+      p.order = "cfh-z-var-" .. v.name
+    end
+    table.insert(to_extend, p)
+
+    if has_cv then
+      local p_cv = build_pump_base(v.cv_name)
+      p_cv.flags = { "placeable-neutral", "player-creation", "not-upgradable" }
+      p_cv.hidden = true
+      p_cv.hidden_in_factoriopedia = true
+      p_cv.factoriopedia_alternative = cfg.name
+      p_cv.deconstruction_alternative = cfg.name
+      p_cv.subgroup = "other"
+      p_cv.order = "cfh-z-cv-" .. v.cv_name
+      p_cv.next_upgrade = nil
+      p_cv.additional_pastable_entities = pastable_others(v.cv_name)
+      p_cv.fluid_box = {
+        volume = cfg.volume,
+        pipe_connections = {
+          { connection_type = "linked", flow_direction = "output", linked_connection_id = 31114, hide_connection_info = true },
+          { connection_type = "linked", flow_direction = "input",  linked_connection_id = 31112, hide_connection_info = true },
+        },
+      }
+      local g_in  = create_hidden_pump_gauge(v.gauge_base .. "-input",  true,  cfg.distance, cfg.entity_order, v.in_cat)
+      local g_out = create_hidden_pump_gauge(v.gauge_base .. "-output", false, cfg.distance, cfg.entity_order, v.out_cat)
+      table.insert(to_extend, p_cv)
+      table.insert(to_extend, g_in)
+      table.insert(to_extend, g_out)
+
+      if cv_data and cv_data.data and cv_data.data.valves then
+        cv_data.data.valves[v.cv_name] = {
+          name = v.cv_name,
+          gauge_name = v.gauge_base,
+          ignore_techs = true,
+        }
+      end
+    end
   end
+
+  data:extend(to_extend)
 end
 
 -- Underground One-Way Valve
 if shared.VALVE then
   local vcfg = shared.VALVE
-  local valve_cat = shared.tier_connection_category(vcfg.tier_id)
-  local valve_guide_cat = shared.tier_guide_category(vcfg.tier_id)
-  local valve_pc_in = {
-    connection_type = "underground",
-    direction = D.south,
-    position = { 0, 0 },
-    max_underground_distance = vcfg.distance,
-    flow_direction = "input-output",
-  }
-  local valve_pc_out = {
-    connection_type = "underground",
-    direction = D.north,
-    position = { 0, 0 },
-    max_underground_distance = vcfg.distance,
-    flow_direction = "output",
-  }
-  if valve_cat and valve_cat ~= "default" then
-    valve_pc_in.connection_category = valve_cat
-    valve_pc_out.connection_category = valve_cat
-  end
-
+  local valve_guide_cat = shared.flow_control_guide_category(vcfg)
+  local valve_icons = sprites.make_valve_icons(vcfg.plate_tint, vcfg.trim_tint)
   local valve_anims = sprites.make_valve_animations(vcfg.plate_tint, vcfg.trim_tint, nil, vcfg.regular_pipe_name)
-  local valve = {
-    type = "valve",
-    name = vcfg.name,
-    icons = sprites.make_valve_icons(vcfg.plate_tint, vcfg.trim_tint),
-    localised_name = vcfg.localised_name,
-    localised_description = { "entity-description.cfh-ug-one-way-valve", tostring(vcfg.distance) },
-    icon_draw_specification = util.table.deepcopy(CFH_ICON_DRAW_SPEC),
-    flags = { "placeable-neutral", "player-creation" },
-    minable = { mining_time = 0.2, result = vcfg.name, count = 1 },
-    placeable_by = { { item = vcfg.name, count = 1 } },
-    max_health = vcfg.max_health,
-    corpse = "pipe-remnants",
-    dying_explosion = "pipe-explosion",
-    fast_replaceable_group = "pipe",
-    collision_box = { { -0.29, -0.29 }, { 0.29, 0.29 } },
-    selection_box = { { -0.5, -0.5 }, { 0.5, 0.5 } },
-    mode = "one-way",
-    flow_rate = vcfg.default_flow_rate,
-    show_fluid_visualization_when_in_cursor = true,
-    animations = valve_anims,
-    fluid_box = {
-      volume = vcfg.volume,
-      pipe_connections = { valve_pc_in, valve_pc_out },
-    },
-  }
+  local valve_loc_desc = { "entity-description.cfh-ug-one-way-valve", tostring(vcfg.distance) }
+  local variants = shared.flow_control_variants(vcfg)
+
   local valve_auto = make_flow_control_cursor_tank({
     auto_name = vcfg.name .. "-auto",
     real_name = vcfg.name,
-    icons = valve.icons,
-    localised_name = valve.localised_name,
-    localised_description = valve.localised_description,
-    max_health = valve.max_health,
+    icons = valve_icons,
+    localised_name = vcfg.localised_name,
+    localised_description = valve_loc_desc,
+    max_health = vcfg.max_health,
     volume = vcfg.volume,
     distance = vcfg.distance,
     guide_cat = valve_guide_cat,
     picture = util.table.deepcopy(valve_anims),
     order = vcfg.entity_order,
   })
-  data:extend({ valve, valve_auto })
+
+  local to_extend = { valve_auto }
+  for _, v in ipairs(variants) do
+    local valve_pc_in = {
+      connection_type = "underground",
+      direction = D.south,
+      position = { 0, 0 },
+      max_underground_distance = vcfg.distance,
+      flow_direction = "input-output",
+    }
+    local valve_pc_out = {
+      connection_type = "underground",
+      direction = D.north,
+      position = { 0, 0 },
+      max_underground_distance = vcfg.distance,
+      flow_direction = "output",
+    }
+    if v.in_cat and v.in_cat ~= "default" then
+      valve_pc_in.connection_category = v.in_cat
+    end
+    if v.out_cat and v.out_cat ~= "default" then
+      valve_pc_out.connection_category = v.out_cat
+    end
+
+    local valve = {
+      type = "valve",
+      name = v.name,
+      icons = util.table.deepcopy(valve_icons),
+      localised_name = vcfg.localised_name,
+      localised_description = valve_loc_desc,
+      icon_draw_specification = util.table.deepcopy(CFH_ICON_DRAW_SPEC),
+      flags = { "placeable-neutral", "player-creation" },
+      minable = { mining_time = 0.2, result = vcfg.name, count = 1 },
+      placeable_by = { { item = vcfg.name, count = 1 } },
+      max_health = vcfg.max_health,
+      corpse = "pipe-remnants",
+      dying_explosion = "pipe-explosion",
+      fast_replaceable_group = "pipe",
+      collision_box = { { -0.29, -0.29 }, { 0.29, 0.29 } },
+      selection_box = { { -0.5, -0.5 }, { 0.5, 0.5 } },
+      mode = "one-way",
+      flow_rate = vcfg.default_flow_rate,
+      show_fluid_visualization_when_in_cursor = true,
+      animations = util.table.deepcopy(valve_anims),
+      fluid_box = {
+        volume = vcfg.volume,
+        pipe_connections = { valve_pc_in, valve_pc_out },
+      },
+    }
+    if not v.is_canonical then
+      valve.flags = { "placeable-neutral", "player-creation", "not-in-made-in", "not-upgradable" }
+      valve.hidden = true
+      valve.hidden_in_factoriopedia = true
+      valve.factoriopedia_alternative = vcfg.name
+      valve.deconstruction_alternative = vcfg.name
+      valve.subgroup = "other"
+      valve.order = "cfh-z-var-" .. v.name
+    end
+    table.insert(to_extend, valve)
+  end
+
+  data:extend(to_extend)
 end
 
 -- Underground Small Pumps

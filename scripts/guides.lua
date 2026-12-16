@@ -117,6 +117,7 @@ function M.get_held_connector(player)
   if parsed then
     return {
       tier = parsed.tier,
+      guide_tier = parsed.tier,
       kind = parsed.kind,
       reach = shared.tier_distance(parsed.tier, parsed.kind),
       category = shared.tier_connection_category(parsed.tier),
@@ -126,11 +127,13 @@ function M.get_held_connector(player)
 
   local fc = held_name and shared.FLOW_CONTROL_ITEMS[held_name] or nil
   if fc then
+    local cross_tier = (fc.cross_tier == true)
     return {
       tier = fc.tier,
+      guide_tier = (not cross_tier) and fc.tier or nil,
       kind = fc.kind,
       reach = fc.distance,
-      category = shared.tier_connection_category(fc.tier),
+      category = (not cross_tier) and shared.tier_connection_category(fc.tier) or nil,
       is_flow_control = true,
       parsed = nil,
     }
@@ -364,7 +367,7 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
         view_recs[view_n] = rec
       end
     else
-      local ug_mask, reach_by_dir, max_dist = core.get_ug_ports_for_name_dir(ename, ent.direction, held_cat)
+      local ug_mask, reach_by_dir, max_dist = core.get_ug_ports_for_entity(ent, held_cat)
       if max_dist > 0 then
         local rec = {
           is_cfh = false,
@@ -655,7 +658,7 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
 
   local passive_by_tile_dir = {}
   local guide_ray_name = shared.guide_ray_name
-  local held_tier = held.tier
+  local held_guide_tier = (held.guide_tier ~= nil) and held.guide_tier or (((not is_flow_control) or (held_cat ~= nil)) and held.tier or nil)
   for vi = 1, view_n do
     local rec = view_recs[vi]
     local conn_mask = get_rec_conn_mask(rec)
@@ -722,7 +725,7 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
             local ray_len = compute_ray_length_indexed(rec, dir, eff_range)
             if ray_len > 0 then
               specs[#specs + 1] = {
-                name = guide_ray_name(held_tier, ray_len),
+                name = guide_ray_name(held_guide_tier, ray_len),
                 position = rec.pos,
                 direction = dir,
                 mode = "active",
@@ -787,7 +790,7 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
 
   for _, slot in pairs(passive_by_tile_dir) do
     specs[#specs + 1] = {
-      name = guide_ray_name(held_tier, slot.length),
+      name = guide_ray_name(held_guide_tier, slot.length),
       position = slot.position,
       direction = slot.direction,
       mode = "passive",
@@ -831,7 +834,7 @@ local function held_cache_key(held)
   if not held then return "nil" end
   local is_man = (held.parsed ~= nil and held.parsed.is_auto == false) and "M" or "A"
   local is_fc = held.is_flow_control and "F" or "C"
-  return tostring(held.tier) .. ":" .. tostring(held.kind) .. ":" .. is_fc .. ":" .. is_man
+  return tostring(held.tier) .. ":" .. tostring(held.kind) .. ":" .. tostring(held.reach) .. ":" .. is_fc .. ":" .. is_man
 end
 
 function M.refresh_for_player(player, exclude_entity, changed_pos)
@@ -1055,7 +1058,7 @@ function M.flush_scheduled_refreshes()
   for pid, entry in pairs(pending) do
     local p = game.get_player(pid)
     if p and p.valid then
-      M.refresh_for_player(p, nil, entry.full and nil or entry.pos)
+      M.refresh_for_player(p, nil, (not entry.full) and entry.pos or nil)
     else
       M.clear(pid)
     end

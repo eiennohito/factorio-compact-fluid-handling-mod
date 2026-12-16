@@ -11,6 +11,7 @@ return {
 
   features = {
     has_ug_valve = false,
+    native_pipe_tier_isolation = false,
   },
 
   build = function(_env)

@@ -25,6 +25,22 @@ local ALL_CFH_CONNECTOR_NAMES = {}
 local PROTO_META = {}
 local PROTO_UG_ROTATED = {}
 
+local ALL_CFH_GAUGE_NAMES = {}
+local GAUGE_TO_CV_PUMP = {}
+for _, p in ipairs(shared.PUMPS) do
+  for _, v in ipairs(shared.flow_control_variants(p)) do
+    if v.gauge_base then
+      local gi = v.gauge_base .. "-input"
+      local go = v.gauge_base .. "-output"
+      ALL_CFH_GAUGE_NAMES[#ALL_CFH_GAUGE_NAMES + 1] = gi
+      ALL_CFH_GAUGE_NAMES[#ALL_CFH_GAUGE_NAMES + 1] = go
+      local cv_spec = shared.PUMP_NAMES[v.cv_name]
+      GAUGE_TO_CV_PUMP[gi] = { cv = v.cv_name, side = "in", spec = cv_spec }
+      GAUGE_TO_CV_PUMP[go] = { cv = v.cv_name, side = "out", spec = cv_spec }
+    end
+  end
+end
+
 local function is_guide_category(cat)
   if cat == nil then return false end
   if type(cat) == "string" then
@@ -108,7 +124,8 @@ local function ensure_proto_cache()
               for _, pc in ipairs(pcs) do
                 if pc.connection_type == "underground" and not is_guide_category(pc.connection_category) then
                   has_ug_port = true
-                  local port_entry = { dir = pc.direction, dist = pc.max_underground_distance or 0 }
+                  local cats = extract_non_guide_categories(pc.connection_category)
+                  local port_entry = { dir = pc.direction, dist = pc.max_underground_distance or 0, cat = cats[1] or "default" }
                   local all_list = PROTO_UG_PORTS_ALL[name]
                   if not all_list then
                     all_list = {}
@@ -116,7 +133,6 @@ local function ensure_proto_cache()
                   end
                   all_list[#all_list + 1] = port_entry
 
-                  local cats = extract_non_guide_categories(pc.connection_category)
                   for _, cat in ipairs(cats) do
                     register_ug_name(name, cat)
                     local by_name = PROTO_UG_PORTS_BY_CAT[cat]
@@ -130,6 +146,16 @@ local function ensure_proto_cache()
                       by_name[name] = plist
                     end
                     plist[#plist + 1] = port_entry
+                  end
+
+                  if shared.ISOLATE_PIPE_TIERS then
+                    local fcs = shared.FLOW_CONTROL_SPEC[name]
+                    local ginfo = GAUGE_TO_CV_PUMP[name]
+                    if (fcs and fcs.cross_tier) or (ginfo and ginfo.spec and ginfo.spec.cross_tier) then
+                      for _, c in ipairs(shared.CROSS_TIER_CATEGORIES) do
+                        register_ug_name(name, c)
+                      end
+                    end
                   end
                 end
               end
@@ -733,23 +759,123 @@ function M.get_underground_port_mask(entity, expected_cat)
   return mask, max_dist
 end
 
+local function entity_has_live_ug_connection_in_dir(entity, world_dir)
+  local cnt = entity.fluids_count
+  if not cnt or cnt == 0 then return false end
+  for idx = 1, cnt do
+    local conns = entity.get_fluid_box_pipe_connections(idx)
+    if conns then
+      for i = 1, #conns do
+        local c = conns[i]
+        if c.connection_type == "underground" and c.target and c.target_position and c.position then
+          local dx = c.target_position.x - c.position.x
+          local dy = c.target_position.y - c.position.y
+          local cdir
+          if math.abs(dx) >= math.abs(dy) then
+            cdir = (dx > 0) and D.east or D.west
+          else
+            cdir = (dy > 0) and D.south or D.north
+          end
+          if cdir == world_dir then
+            return true
+          end
+        end
+      end
+    end
+  end
+  return false
+end
+
+function M.is_fc_side_connected(entity, world_dir)
+  if not (entity and entity.valid) or M.is_ghost(entity) then
+    return false
+  end
+  local ename = entity.name
+  local gauge_base = shared.CV_PUMP_GAUGE_BASE[ename]
+  if gauge_base then
+    local surface = entity.surface
+    if not (surface and surface.valid) then return false end
+    local sfx = (world_dir == entity.direction) and "-output" or ((world_dir == shared.opposite_dir(entity.direction)) and "-input" or nil)
+    if not sfx then return false end
+    local g = surface.find_entity(gauge_base .. sfx, entity.position)
+    if g and g.valid then
+      return entity_has_live_ug_connection_in_dir(g, world_dir)
+    end
+    return false
+  end
+  return entity_has_live_ug_connection_in_dir(entity, world_dir)
+end
+
+function M.get_ug_ports_for_entity(entity, expected_cat)
+  if not (entity and entity.valid) then return 0, nil, 0 end
+  local ename = M.effective_name(entity)
+  if (not expected_cat) or (not shared.ISOLATE_PIPE_TIERS) then
+    return M.get_ug_ports_for_name_dir(ename, entity.direction, expected_cat)
+  end
+  local fcs = shared.FLOW_CONTROL_SPEC[ename]
+  local ginfo = GAUGE_TO_CV_PUMP[ename]
+  if not ((fcs and fcs.cross_tier) or (ginfo and ginfo.spec and ginfo.spec.cross_tier)) then
+    return M.get_ug_ports_for_name_dir(ename, entity.direction, expected_cat)
+  end
+  ensure_proto_cache()
+  local ports = PROTO_UG_PORTS_ALL[ename]
+  if not ports then return 0, nil, 0 end
+  local steps = shared.dir_to_quarter_steps(entity.direction)
+  local mask = 0
+  local reaches = {}
+  local max_dist = 0
+  for i = 1, #ports do
+    local pc = ports[i]
+    local world_dir = (pc.dir + steps * 4) % 16
+    if (pc.cat == expected_cat) or (not M.is_fc_side_connected(entity, world_dir)) then
+      mask = bit32.bor(mask, shared.dir_to_bit(world_dir))
+      local d = pc.dist
+      if (not reaches[world_dir]) or d > reaches[world_dir] then
+        reaches[world_dir] = d
+      end
+      if d > max_dist then
+        max_dist = d
+      end
+    end
+  end
+  return mask, reaches, max_dist
+end
+
 -- Check if entity has a cached non-guide underground port facing `wanted_world_dir`.
+-- Returns `has_port, dist, cat, needs_adapt`.
 function M.entity_has_underground_port(entity, wanted_world_dir, expected_cat)
-  if not (entity and entity.valid) then return false, 0 end
+  if not (entity and entity.valid) then return false, 0, nil, false end
   ensure_proto_cache()
   local ename = M.effective_name(entity)
   local by_name = expected_cat and PROTO_UG_PORTS_BY_CAT[expected_cat] or PROTO_UG_PORTS_ALL
   local ports = by_name and by_name[ename] or nil
-  if not ports then return false, 0 end
-
   local steps = shared.dir_to_quarter_steps(entity.direction)
-  for i = 1, #ports do
-    local pc = ports[i]
-    if ((pc.dir + steps * 4) % 16) == wanted_world_dir then
-      return true, pc.dist
+  if ports then
+    for i = 1, #ports do
+      local pc = ports[i]
+      if ((pc.dir + steps * 4) % 16) == wanted_world_dir then
+        return true, pc.dist, pc.cat or expected_cat or "default", false
+      end
     end
   end
-  return false, 0
+  if expected_cat and shared.ISOLATE_PIPE_TIERS then
+    local fcs = shared.FLOW_CONTROL_SPEC[ename]
+    local ginfo = GAUGE_TO_CV_PUMP[ename]
+    if (fcs and fcs.cross_tier) or (ginfo and ginfo.spec and ginfo.spec.cross_tier) then
+      local all_ports = PROTO_UG_PORTS_ALL[ename]
+      if all_ports then
+        for i = 1, #all_ports do
+          local pc = all_ports[i]
+          if ((pc.dir + steps * 4) % 16) == wanted_world_dir then
+            if not M.is_fc_side_connected(entity, wanted_world_dir) then
+              return true, pc.dist, pc.cat or "default", true
+            end
+          end
+        end
+      end
+    end
+  end
+  return false, 0, nil, false
 end
 
 -- Returns bitmask of directions in which `entity` currently has an active connected underground peer.
@@ -817,14 +943,15 @@ function M.collect_strip_entities_by_step(surface, ox, oy, vec, max_steps, expec
   return by_step
 end
 
-local function match_underground_port_in_list(ents, wanted_world_dir, max_dist_from_origin, dist_used, require_port, expected_cat, use_planned, skip_ghost_scan, fluid_cache)
+local function match_underground_port_in_list(ents, wanted_world_dir, max_dist_from_origin, dist_used, require_port, expected_cat, use_planned, skip_ghost_scan, fluid_cache, blocked_cats)
   if not ents then return nil end
   for _, e in ipairs(ents) do
     if e.valid and not shared.is_transient_entity(M.effective_name(e)) then
       local ename = M.effective_name(e)
       local info = shared.parse_entity_name(ename)
       if info and (not info.is_preview) and (not info.is_auto) then
-        if (not expected_cat) or (shared.tier_connection_category(info.tier) == expected_cat) then
+        local peer_cat = shared.tier_connection_category(info.tier)
+        if ((not expected_cat) or (peer_cat == expected_cat)) and (not (blocked_cats and blocked_cats[peer_cat])) then
           local wmask = use_planned and M.get_planned_world_mask(e) or M.get_connector_world_mask(e)
           local has_port = shared.has_bit(wmask, shared.dir_to_bit(wanted_world_dir))
           if (not require_port) or has_port then
@@ -836,6 +963,7 @@ local function match_underground_port_in_list(ents, wanted_world_dir, max_dist_f
               world_mask = wmask,
               has_port = has_port,
               reach = peer_reach,
+              cat = peer_cat,
               in_range = (dist_used <= math.min(max_dist_from_origin, peer_reach)),
               fluid_id = (use_planned and not skip_ghost_scan)
                 and M.get_planned_fluid_id(e, fluid_cache)
@@ -844,13 +972,15 @@ local function match_underground_port_in_list(ents, wanted_world_dir, max_dist_f
           end
         end
       elseif e.type ~= "entity-ghost" or (e.ghost_type == "pipe-to-ground" or e.ghost_type == "pump" or e.ghost_type == "valve" or e.ghost_type == "storage-tank") then
-        local has_port, peer_reach = M.entity_has_underground_port(e, wanted_world_dir, expected_cat)
-        if has_port then
+        local has_port, peer_reach, peer_cat, needs_adapt = M.entity_has_underground_port(e, wanted_world_dir, expected_cat)
+        if has_port and (not (blocked_cats and blocked_cats[peer_cat or "default"])) then
           return {
             entity = e,
             is_cfh = false,
             has_port = true,
             reach = peer_reach,
+            cat = peer_cat,
+            needs_adapt = needs_adapt,
             in_range = (dist_used <= math.min(max_dist_from_origin, peer_reach)),
             fluid_id = M.get_entity_fluid_id(e, skip_ghost_scan, fluid_cache),
           }
@@ -873,11 +1003,12 @@ function M.scan_opposing_pipe(surface, origin, scan_dir, origin_reach, active_on
   local scan_bit = shared.dir_to_bit(scan_dir)
   local peer_bit = shared.dir_to_bit(wanted_peer_dir)
   local by_step = M.collect_strip_entities_by_step(surface, ox, oy, vec, origin_reach, expected_cat)
+  local blocked_cats = (expected_cat == nil) and {} or nil
 
   for step = 1, origin_reach do
     local ents = by_step[step]
     if ents then
-      local hit = match_underground_port_in_list(ents, wanted_peer_dir, origin_reach, step, active_only, expected_cat, use_planned, skip_ghost_scan, fluid_cache)
+      local hit = match_underground_port_in_list(ents, wanted_peer_dir, origin_reach, step, active_only, expected_cat, use_planned, skip_ghost_scan, fluid_cache, blocked_cats)
       if hit then
         hit.distance = step
         return hit
@@ -888,16 +1019,25 @@ function M.scan_opposing_pipe(surface, origin, scan_dir, origin_reach, active_on
         if e.valid and not shared.is_transient_entity(M.effective_name(e)) then
           local info = shared.parse_entity_name(M.effective_name(e))
           if info and (not info.is_preview) and (not info.is_auto) then
-            if (not expected_cat) or (shared.tier_connection_category(info.tier) == expected_cat) then
+            local peer_cat = shared.tier_connection_category(info.tier)
+            if (not expected_cat) or (peer_cat == expected_cat) then
               local wmask = use_planned and M.get_planned_world_mask(e) or M.get_connector_world_mask(e)
               if shared.has_bit(wmask, scan_bit) and not shared.has_bit(wmask, peer_bit) then
-                return nil
+                if blocked_cats then
+                  blocked_cats[peer_cat] = true
+                else
+                  return nil
+                end
               end
             end
           else
-            local same_dir_port = M.entity_has_underground_port(e, scan_dir, expected_cat)
-            if same_dir_port then
-              return nil
+            local same_dir_port, _, same_cat, same_needs_adapt = M.entity_has_underground_port(e, scan_dir, expected_cat)
+            if same_dir_port and not same_needs_adapt then
+              if blocked_cats then
+                blocked_cats[same_cat or "default"] = true
+              else
+                return nil
+              end
             end
           end
         end
@@ -1295,7 +1435,7 @@ function M.scan_autoconnect_target(surface, origin, scan_dir, origin_reach, sour
                 stop_ray = true
                 if (not conflict) and step <= math.min(origin_reach, peer_reach) then
                   local closer = M.scan_opposing_pipe(surface, p, opp_dir, peer_reach, true, expected_cat or peer_cat, true, false, fluid_cache)
-                  local shadowed = closer and closer.distance and closer.distance < step
+                  local shadowed = closer and (not closer.needs_adapt) and closer.distance and closer.distance < step
                   local is_mid_span = (not shadowed) and shared.has_bit(M.get_connected_underground_mask(e), opp_bit)
                   local allow_split = M.is_span_endpoint_split_eligible(
                     recent_rank, peer_fluid, closer and closer.entity, closer and closer.fluid_id, sidx, recent_set, preferred_fluid
@@ -1348,14 +1488,16 @@ function M.scan_autoconnect_target(surface, origin, scan_dir, origin_reach, sour
             end
           else
             -- Vanilla / Nullius pipe-to-ground, pump, valve, or hidden gauge
-            local has_opp, peer_reach = M.entity_has_underground_port(e, opp_dir, expected_cat)
+            local has_opp, peer_reach, _, needs_adapt = M.entity_has_underground_port(e, opp_dir, expected_cat)
             if has_opp then
-              stop_ray = true
+              if not needs_adapt then
+                stop_ray = true
+              end
               local peer_fluid = M.get_entity_fluid_id(e, false, fluid_cache)
               if (not M.check_fluid_conflict(source_fluid, peer_fluid)) and step <= math.min(origin_reach, peer_reach) then
                 local opp_bit_noncfh = shared.dir_to_bit(opp_dir)
                 local closer = M.scan_opposing_pipe(surface, p, opp_dir, peer_reach, true, expected_cat, true, false, fluid_cache)
-                local shadowed = closer and closer.distance and closer.distance < step
+                local shadowed = closer and (not closer.needs_adapt) and closer.distance and closer.distance < step
                 local is_mid_span = (not shadowed) and shared.has_bit(M.get_connected_underground_mask(e), opp_bit_noncfh)
                 local allow_split = M.is_span_endpoint_split_eligible(
                   recent_rank, peer_fluid, closer and closer.entity, closer and closer.fluid_id, sidx, recent_set, preferred_fluid
@@ -1365,6 +1507,7 @@ function M.scan_autoconnect_target(surface, origin, scan_dir, origin_reach, sour
                     entity = e,
                     is_cfh = false,
                     need_open_peer = false,
+                    needs_adapt = needs_adapt,
                     distance = step,
                     fluid_id = peer_fluid,
                     recent_rank = recent_rank,
@@ -1372,8 +1515,8 @@ function M.scan_autoconnect_target(surface, origin, scan_dir, origin_reach, sour
                 end
               end
             else
-              local has_same = M.entity_has_underground_port(e, scan_dir, expected_cat)
-              if has_same then
+              local has_same, _, _, same_needs_adapt = M.entity_has_underground_port(e, scan_dir, expected_cat)
+              if has_same and not same_needs_adapt then
                 stop_ray = true
               end
             end
@@ -1481,7 +1624,7 @@ function M.sync_overlays(entity)
       local sfx = (entity.direction == D.north) and "n" or "s"
       table.insert(draw_specs, { sprite = "cfh-ov-pump-" .. idx .. "-" .. sfx })
     end
-  elseif shared.HAS_UG_VALVE and ename == shared.VALVE_NAME then
+  elseif shared.HAS_UG_VALVE and shared.VALVE_NAMES[ename] then
     if entity.direction == D.north or entity.direction == D.south then
       local sfx = (entity.direction == D.north) and "n" or "s"
       table.insert(draw_specs, { sprite = "cfh-ov-valve-" .. sfx })
@@ -1534,7 +1677,9 @@ function M.sync_all_overlays()
     end
   end
   if shared.HAS_UG_VALVE then
-    table.insert(target_names, shared.VALVE_NAME)
+    for vname, _ in pairs(shared.VALVE_NAMES) do
+      table.insert(target_names, vname)
+    end
   end
   for pname, _ in pairs(shared.PUMP_NAMES) do
     table.insert(target_names, pname)
@@ -1610,7 +1755,7 @@ function M.sync_hover_lines(player, target_override)
   local spec = shared.PUMP_NAMES[ename]
   if not spec then return 0 end
 
-  local self_cat = shared.tier_connection_category(spec.tier)
+  local self_cat = (not spec.cross_tier) and shared.tier_connection_category(spec.tier) or nil
   local links = {}
 
   if M.is_ghost(entity) then
@@ -2006,27 +2151,36 @@ function M.mutate_entity(entity, toggle_world_bit, player)
   local reach = shared.tier_distance(info.tier, info.kind)
   local self_cat = shared.tier_connection_category(info.tier)
   local peer_mutation = nil
+  local adapt_peer = nil
 
   if toggling_on then
     -- Autopair only with a fluid-compatible peer (and skip incompatible perpendicular connectors);
     -- opening `entity`'s own `toggle_world_bit` stays allowed so manual pairing works if needed.
     local self_fluid = M.get_planned_fluid_id(entity)
     local target = M.scan_autoconnect_target(entity.surface, entity.position, toggle_dir, reach, self_fluid, self_cat, nil)
-    if target and target.entity and target.entity.valid and target.is_cfh and target.need_open_peer then
-      local pe = target.entity
-      if M.is_ghost(pe) == is_gh then
-        local peer_planned_fluid = M.get_planned_fluid_id(pe)
-        if not M.check_fluid_conflict(self_fluid, peer_planned_fluid) then
-          local p_actual_wmask, p_actual_info = M.get_connector_world_mask(pe)
-          local p_cur_wmask = M.get_planned_world_mask(pe)
-          peer_mutation = {
-            entity = pe,
-            info = target.cfh_info,
-            actual_info = p_actual_info,
-            actual_wmask = p_actual_wmask,
-            new_wmask = shared.set_bit(p_cur_wmask, target.peer_bit),
-          }
+    if target and target.entity and target.entity.valid then
+      if target.is_cfh and target.need_open_peer then
+        local pe = target.entity
+        if M.is_ghost(pe) == is_gh then
+          local peer_planned_fluid = M.get_planned_fluid_id(pe)
+          if not M.check_fluid_conflict(self_fluid, peer_planned_fluid) then
+            local p_actual_wmask, p_actual_info = M.get_connector_world_mask(pe)
+            local p_cur_wmask = M.get_planned_world_mask(pe)
+            peer_mutation = {
+              entity = pe,
+              info = target.cfh_info,
+              actual_info = p_actual_info,
+              actual_wmask = p_actual_wmask,
+              new_wmask = shared.set_bit(p_cur_wmask, target.peer_bit),
+            }
+          end
         end
+      elseif (not target.is_cfh) and target.needs_adapt then
+        adapt_peer = {
+          entity = target.entity,
+          world_dir = shared.opposite_dir(toggle_dir),
+          cat = self_cat,
+        }
       end
     end
   else
@@ -2117,6 +2271,9 @@ function M.mutate_entity(entity, toggle_world_bit, player)
     M.add_delta(committed_deltas, peer_item, peer_delta, peer_qual)
   end
   M.apply_cost_deltas(player, committed_deltas)
+  if adapt_peer and adapt_peer.entity and adapt_peer.entity.valid then
+    M.adapt_flow_control_side(adapt_peer.entity, adapt_peer.world_dir, adapt_peer.cat, player)
+  end
   return new_self, true
 end
 
@@ -2327,6 +2484,9 @@ function M.apply_on_built(entity, player, cursor_info, replaced, recent_set, pre
     if replaced.health_ratio and not replaced.was_ghost then
       M.set_health_ratio(new_e, replaced.health_ratio)
     end
+    if shared.ISOLATE_PIPE_TIERS then
+      M.adapt_facing_flow_controls(new_e, player)
+    end
     return new_e, nil, (preserve_wmask ~= 0)
   end
 
@@ -2365,6 +2525,9 @@ function M.apply_on_built(entity, player, cursor_info, replaced, recent_set, pre
     if not is_gh then
       M.apply_cost_deltas(player, deltas)
     end
+    if shared.ISOLATE_PIPE_TIERS then
+      M.adapt_facing_flow_controls(new_e, player)
+    end
     return new_e, nil, (explicit_wmask ~= 0)
   end
 
@@ -2401,6 +2564,8 @@ function M.apply_on_built(entity, player, cursor_info, replaced, recent_set, pre
         else
           M.queue_connector_upgrade(pe, pinfo.tier, pinfo.kind, pw, player)
         end
+      elseif (not pr.target.is_cfh) and pr.target.needs_adapt and pr.target.entity and pr.target.entity.valid then
+        M.adapt_flow_control_side(pr.target.entity, shared.opposite_dir(pr.dir), self_cat, player)
       end
     end
     return new_e, locked_fluid, fluid_propagated
@@ -2512,6 +2677,8 @@ function M.apply_on_built(entity, player, cursor_info, replaced, recent_set, pre
       if peer_ok and (not pr.peer_is_robot) and pr.peer_item and (pr.peer_extra or 0) > 0 then
         M.add_delta(deltas, pr.peer_item, -pr.peer_extra, pr.peer_qual)
       end
+    elseif (not pr.target.is_cfh) and pr.target.needs_adapt and pr.target.entity and pr.target.entity.valid then
+      M.adapt_flow_control_side(pr.target.entity, shared.opposite_dir(pr.dir), self_cat, player)
     end
   end
 
@@ -2554,7 +2721,10 @@ function M.handle_settings_paste(src, dst, player)
       local dst_new_cost = shared.item_cost(dst_info.kind, src_wmask)
       if dst_old_cost == dst_new_cost then
         M.cancel_connector_upgrade(dst, player)
-        M.replace_connector(dst, dst_info.tier, dst_info.kind, src_wmask, src.direction)
+        local new_dst = M.replace_connector(dst, dst_info.tier, dst_info.kind, src_wmask, src.direction)
+        if shared.ISOLATE_PIPE_TIERS and new_dst and new_dst.valid then
+          M.adapt_facing_flow_controls(new_dst, player)
+        end
         return
       end
       local rotated = M.replace_connector(dst, dst_info.tier, dst_info.kind, shared.local_to_world(dst_info.mask or 0, src.direction), src.direction)
@@ -2585,8 +2755,13 @@ function M.handle_settings_paste(src, dst, player)
   M.cancel_connector_upgrade(dst, player)
   local dst_sdir = (dst_info.kind == "gtu") and src.direction or nil
   local new_dst = M.replace_connector(dst, dst_info.tier, dst_info.kind, src_wmask, dst_sdir)
-  if new_dst and new_dst.valid and deltas then
-    M.apply_cost_deltas(player, deltas)
+  if new_dst and new_dst.valid then
+    if deltas then
+      M.apply_cost_deltas(player, deltas)
+    end
+    if shared.ISOLATE_PIPE_TIERS then
+      M.adapt_facing_flow_controls(new_dst, player)
+    end
   end
 end
 
@@ -2717,17 +2892,21 @@ end
 function M.cleanup_mismatched_pump_gauges_at(surface, pos, active_cv_name)
   if not (surface and surface.valid and pos) then return 0 end
   local keep_base = active_cv_name and shared.CV_PUMP_GAUGE_BASE[active_cv_name] or nil
+  local keep_in = keep_base and (keep_base .. "-input") or nil
+  local keep_out = keep_base and (keep_base .. "-output") or nil
   local removed_cfh = 0
-  for _, base in pairs(shared.CV_PUMP_GAUGE_BASE) do
-    if base ~= keep_base then
-      for _, sfx in ipairs({ "-input", "-output" }) do
-        local gname = base .. sfx
-        if prototypes.entity[gname] then
-          local g = surface.find_entity(gname, pos)
-          if g and g.valid then
-            g.destroy()
-            removed_cfh = removed_cfh + 1
-          end
+  if #ALL_CFH_GAUGE_NAMES > 0 then
+    local existing_gauges = {}
+    for _, gn in ipairs(ALL_CFH_GAUGE_NAMES) do
+      if gn ~= keep_in and gn ~= keep_out and prototypes.entity[gn] then
+        existing_gauges[#existing_gauges + 1] = gn
+      end
+    end
+    if #existing_gauges > 0 then
+      for _, g in ipairs(surface.find_entities_filtered({ name = existing_gauges, position = pos })) do
+        if g and g.valid then
+          g.destroy()
+          removed_cfh = removed_cfh + 1
         end
       end
     end
@@ -2769,7 +2948,7 @@ function M.sync_cv_pump_one_way_state(entity)
   end
 end
 
-local function swap_ug_pump_variant(entity, target_name, player, preset_cond)
+local function swap_ug_pump_variant(entity, target_name, player, preset_cond, opts)
   if not (entity and entity.valid and prototypes.entity[target_name]) then return entity end
   local surface = entity.surface
   local pos = { x = entity.position.x, y = entity.position.y }
@@ -2779,6 +2958,7 @@ local function swap_ug_pump_variant(entity, target_name, player, preset_cond)
   local orig_name = M.effective_name(entity)
   local last_user = entity.last_user
   local is_gh = M.is_ghost(entity)
+  local preserve_cb = opts and opts.preserve_cb
 
   local orig_cb = entity.get_control_behavior()
   local orig_enable = orig_cb and orig_cb.circuit_enable_disable or false
@@ -2824,6 +3004,13 @@ local function swap_ug_pump_variant(entity, target_name, player, preset_cond)
       if cb then
         cb.circuit_enable_disable = true
         cb.circuit_condition = util.table.deepcopy(preset_cond)
+      end
+      M.sync_cv_pump_one_way_state(created)
+    elseif preserve_cb and orig_cond then
+      local cb = created.get_or_create_control_behavior()
+      if cb then
+        cb.circuit_enable_disable = orig_enable
+        cb.circuit_condition = orig_cond
       end
       M.sync_cv_pump_one_way_state(created)
     end
@@ -2910,10 +3097,230 @@ local function swap_ug_pump_variant(entity, target_name, player, preset_cond)
       cb.circuit_condition = util.table.deepcopy(preset_cond)
     end
     M.sync_cv_pump_one_way_state(created)
+  elseif preserve_cb then
+    if orig_cond then
+      local cb = created.get_or_create_control_behavior()
+      if cb then
+        cb.circuit_enable_disable = orig_enable
+        cb.circuit_condition = orig_cond
+      end
+    end
+    if created.unit_number then
+      if orig_was_one_way then
+        storage.cv_pump_was_one_way = storage.cv_pump_was_one_way or {}
+        storage.cv_pump_was_one_way[created.unit_number] = true
+      end
+      if orig_cycle_steps then
+        storage.cv_pump_cycle_steps = storage.cv_pump_cycle_steps or {}
+        storage.cv_pump_cycle_steps[created.unit_number] = orig_cycle_steps
+      end
+    end
+    M.sync_cv_pump_one_way_state(created)
   end
+  M.cleanup_mismatched_pump_gauges_at(surface, pos, target_name)
   M.sync_cv_pump_gauges(created)
   M.sync_overlays(created)
   return created
+end
+
+local function swap_fc_category_variant(fc_ent, fcs, target_name, player)
+  if not (fc_ent and fc_ent.valid and prototypes.entity[target_name]) then
+    return fc_ent, false
+  end
+  if M.effective_name(fc_ent) == target_name then
+    return fc_ent, false
+  end
+  if fcs.kind == "pump" and (M.is_ghost(fc_ent) or fcs.is_cv) then
+    local created = swap_ug_pump_variant(fc_ent, target_name, player, nil, { preserve_cb = true })
+    if created and created.valid then
+      return created, true
+    end
+    return nil, false
+  end
+
+  local surface = fc_ent.surface
+  if not (surface and surface.valid) then return fc_ent, false end
+  local pos = { x = fc_ent.position.x, y = fc_ent.position.y }
+  local dir = fc_ent.direction
+  local force = fc_ent.force
+  local qual = fc_ent.quality
+  local last_user = fc_ent.last_user
+  local is_gh = M.is_ghost(fc_ent)
+  local health_ratio = M.get_health_ratio(fc_ent)
+
+  if is_gh then
+    local gh_player = (type(player) == "userdata" and player.valid) and player
+      or ((type(last_user) == "userdata" and last_user.valid) and last_user or nil)
+    fc_ent.destroy()
+    local created = surface.create_entity({
+      name = "entity-ghost",
+      inner_name = target_name,
+      position = pos,
+      direction = dir,
+      force = force,
+      quality = qual,
+      player = gh_player,
+      raise_built = false,
+      create_build_effect_smoke = false,
+    })
+    return created, (created ~= nil and created.valid)
+  end
+
+  if fc_ent.unit_number then
+    M.clear_overlays(fc_ent.unit_number)
+  end
+  local created = surface.create_entity({
+    name = target_name,
+    position = pos,
+    direction = dir,
+    force = force,
+    quality = qual,
+    fast_replace = true,
+    spill = false,
+    create_build_effect_smoke = false,
+  })
+  if not (created and created.valid) then
+    return nil, false
+  end
+  if fc_ent.valid and fc_ent ~= created then
+    fc_ent.destroy()
+  end
+  if type(last_user) == "userdata" and last_user.valid then
+    created.last_user = last_user
+  elseif type(player) == "userdata" and player.valid then
+    created.last_user = player
+  end
+  M.set_health_ratio(created, health_ratio)
+  M.sync_overlays(created)
+  return created, true
+end
+
+function M.adapt_flow_control_side(entity, world_dir, desired_cat, player)
+  if not (shared.ISOLATE_PIPE_TIERS and entity and entity.valid and desired_cat) then
+    return entity, false
+  end
+  local ename = M.effective_name(entity)
+  local fc_ent = entity
+  local ginfo = GAUGE_TO_CV_PUMP[ename]
+  if ginfo then
+    local surface = entity.surface
+    if not (surface and surface.valid) then return entity, false end
+    fc_ent = surface.find_entity(ginfo.cv, entity.position)
+    if not (fc_ent and fc_ent.valid) then return entity, false end
+    ename = M.effective_name(fc_ent)
+  end
+  local fcs = shared.FLOW_CONTROL_SPEC[ename]
+  if not (fcs and fcs.cross_tier) then
+    return fc_ent, false
+  end
+  local side = (world_dir == fc_ent.direction) and "out" or ((world_dir == shared.opposite_dir(fc_ent.direction)) and "in" or nil)
+  if not side then return fc_ent, false end
+  if (side == "in" and fcs.in_cat == desired_cat) or (side == "out" and fcs.out_cat == desired_cat) then
+    return fc_ent, false
+  end
+  if M.is_fc_side_connected(fc_ent, world_dir) then
+    return fc_ent, false
+  end
+  local new_in = (side == "in") and desired_cat or fcs.in_cat
+  local new_out = (side == "out") and desired_cat or fcs.out_cat
+  local target_name = shared.flow_control_variant_name(fcs.base_name, new_in, new_out, fcs.is_cv)
+  return swap_fc_category_variant(fc_ent, fcs, target_name, player)
+end
+
+function M.adapt_facing_flow_controls(entity, player)
+  if not (shared.ISOLATE_PIPE_TIERS and entity and entity.valid) then return false end
+  local ename = M.effective_name(entity)
+  if shared.is_transient_entity(ename) or shared.FLOW_CONTROL_SPEC[ename] or GAUGE_TO_CV_PUMP[ename] then
+    return false
+  end
+  ensure_proto_cache()
+  local ports = PROTO_UG_PORTS_ALL[ename]
+  if not ports then return false end
+  local surface = entity.surface
+  if not (surface and surface.valid) then return false end
+  local is_gh = M.is_ghost(entity)
+  local self_fluid = M.get_entity_fluid_id(entity)
+  local steps = shared.dir_to_quarter_steps(entity.direction)
+  local is_mirrored = (entity.mirroring == true)
+  local any_adapted = false
+  for i = 1, #ports do
+    local pc = ports[i]
+    local local_dir = is_mirrored and shared.flip_dir_h(pc.dir) or pc.dir
+    local world_dir = (local_dir + steps * 4) % 16
+    local cat = pc.cat or "default"
+    local hit = M.scan_opposing_pipe(surface, entity.position, world_dir, pc.dist, true, cat, is_gh)
+    if hit and hit.in_range and hit.needs_adapt and hit.entity and hit.entity.valid then
+      if not M.check_fluid_conflict(self_fluid, hit.fluid_id) then
+        local _, ok = M.adapt_flow_control_side(hit.entity, shared.opposite_dir(world_dir), cat, player)
+        if ok then
+          any_adapted = true
+        end
+      end
+    end
+  end
+  return any_adapted
+end
+
+function M.reconcile_flow_control_categories(entity, player)
+  if not (shared.ISOLATE_PIPE_TIERS and entity and entity.valid) then
+    return entity, false
+  end
+  local ename = M.effective_name(entity)
+  local fcs = shared.FLOW_CONTROL_SPEC[ename]
+  if not (fcs and fcs.cross_tier) then
+    return entity, false
+  end
+  local surface = entity.surface
+  if not (surface and surface.valid) then return entity, false end
+  local is_gh = M.is_ghost(entity)
+  local out_dir = entity.direction
+  local in_dir = shared.opposite_dir(out_dir)
+
+  local new_in = fcs.in_cat
+  if not M.is_fc_side_connected(entity, in_dir) then
+    local in_hit = M.scan_opposing_pipe(surface, entity.position, in_dir, fcs.distance, true, nil, is_gh)
+    if in_hit and in_hit.in_range and in_hit.has_port and in_hit.cat then
+      new_in = in_hit.cat
+    end
+  end
+  local new_out = fcs.out_cat
+  if not M.is_fc_side_connected(entity, out_dir) then
+    local out_hit = M.scan_opposing_pipe(surface, entity.position, out_dir, fcs.distance, true, nil, is_gh)
+    if out_hit and out_hit.in_range and out_hit.has_port and out_hit.cat then
+      new_out = out_hit.cat
+    end
+  end
+  local target_name = shared.flow_control_variant_name(fcs.base_name, new_in, new_out, fcs.is_cv)
+  return swap_fc_category_variant(entity, fcs, target_name, player)
+end
+
+function M.reconcile_all_flow_controls()
+  if not (shared.ISOLATE_PIPE_TIERS and game) then return 0 end
+  local names = {}
+  for ename, spec in pairs(shared.FLOW_CONTROL_SPEC) do
+    if spec.cross_tier and prototypes.entity[ename] then
+      names[#names + 1] = ename
+    end
+  end
+  if #names == 0 then return 0 end
+  local adapted = 0
+  for _, surf in pairs(game.surfaces) do
+    if surf and surf.valid then
+      for _, ent in ipairs(surf.find_entities_filtered({ name = names })) do
+        if ent.valid then
+          local _, changed = M.reconcile_flow_control_categories(ent, nil)
+          if changed then adapted = adapted + 1 end
+        end
+      end
+      for _, gh in ipairs(surf.find_entities_filtered({ ghost_name = names })) do
+        if gh.valid then
+          local _, changed = M.reconcile_flow_control_categories(gh, nil)
+          if changed then adapted = adapted + 1 end
+        end
+      end
+    end
+  end
+  return adapted
 end
 
 -- Cycle underground pumps cleanly through 4 states when `configurable-valves` is active:
@@ -3014,12 +3421,13 @@ function M.cleanup_legacy_pump_gauges()
     "valves-tiny-combinator-input",
     "valves-tiny-combinator-output",
   }
-  for _, p in ipairs(shared.PUMPS) do
-    if prototypes.entity[p.name] then
-      table.insert(plain_pumps, p.name)
+  for pname, spec in pairs(shared.PUMP_NAMES) do
+    if (not spec.is_cv) and prototypes.entity[pname] then
+      table.insert(plain_pumps, pname)
     end
-    table.insert(gauge_candidates, p.gauge_base .. "-input")
-    table.insert(gauge_candidates, p.gauge_base .. "-output")
+  end
+  for _, gname in ipairs(ALL_CFH_GAUGE_NAMES) do
+    table.insert(gauge_candidates, gname)
   end
   if #plain_pumps == 0 then return 0 end
 
@@ -3071,11 +3479,44 @@ function M.replace_flow_control_auto(entity, player, replaced_fc)
   local target_name = fc.real
   local target_dir = dir
   local is_cv_revive = false
+  local has_replaced = false
   if replaced_fc and replaced_fc.ghost_name then
-    if replaced_fc.ghost_name == fc.real or shared.CV_TO_PUMP[replaced_fc.ghost_name] == fc.real then
+    if shared.flow_control_base_name(replaced_fc.ghost_name) == fc.real then
       target_name = replaced_fc.ghost_name
       target_dir = replaced_fc.dir or dir
-      is_cv_revive = (shared.CV_TO_PUMP[target_name] == fc.real)
+      is_cv_revive = (shared.CV_TO_PUMP[target_name] ~= nil)
+      has_replaced = true
+    end
+  end
+
+  if not has_replaced then
+    local expected_cat = (not fc.cross_tier) and shared.tier_connection_category(fc.tier) or nil
+    local out_hit = M.scan_opposing_pipe(surface, pos, target_dir, fc.distance, true, expected_cat, is_gh)
+    local in_hit  = M.scan_opposing_pipe(surface, pos, shared.opposite_dir(target_dir), fc.distance, true, expected_cat, is_gh)
+    if (not is_gh)
+      and out_hit and out_hit.in_range and out_hit.has_port
+      and in_hit and in_hit.in_range and in_hit.has_port
+      and M.check_fluid_conflict(out_hit.fluid_id, in_hit.fluid_id) then
+      entity.destroy()
+      if player and player.valid then
+        if not M.player_has_free_build(player) then
+          M.adjust_player_item(player, fc.real, 1, qual)
+        end
+        if player.create_local_flying_text then
+          player.create_local_flying_text({
+            text = { "cfh.cannot-mix-fluids" },
+            position = { pos.x, pos.y - 0.6 },
+            color = { r = 1, g = 0.35, b = 0.3 },
+          })
+        end
+      end
+      return nil, true
+    end
+    if shared.ISOLATE_PIPE_TIERS and fc.cross_tier then
+      local home_cat = shared.tier_connection_category(fc.tier)
+      local in_cat = (in_hit and in_hit.in_range and in_hit.has_port and in_hit.cat) or home_cat
+      local out_cat = (out_hit and out_hit.in_range and out_hit.has_port and out_hit.cat) or home_cat
+      target_name = shared.flow_control_variant_name(fc.real, in_cat, out_cat, is_cv_revive)
     end
   end
 
@@ -3114,32 +3555,6 @@ function M.replace_flow_control_auto(entity, player, replaced_fc)
 
   M.cleanup_mismatched_pump_gauges_at(surface, pos, nil)
 
-  -- When manually reviving an already-placed ghost, honor its configuration;
-  -- otherwise check direct opposing underground ports for fluid mixing.
-  if not replaced_fc then
-    local expected_cat = shared.tier_connection_category(fc.tier)
-    local out_hit = M.scan_opposing_pipe(surface, pos, target_dir, fc.distance, true, expected_cat)
-    local in_hit  = M.scan_opposing_pipe(surface, pos, shared.opposite_dir(target_dir), fc.distance, true, expected_cat)
-    if out_hit and out_hit.in_range and out_hit.has_port
-      and in_hit and in_hit.in_range and in_hit.has_port
-      and M.check_fluid_conflict(out_hit.fluid_id, in_hit.fluid_id) then
-      entity.destroy()
-      if player and player.valid then
-        if not M.player_has_free_build(player) then
-          M.adjust_player_item(player, fc.real, 1, qual)
-        end
-        if player.create_local_flying_text then
-          player.create_local_flying_text({
-            text = { "cfh.cannot-mix-fluids" },
-            position = { pos.x, pos.y - 0.6 },
-            color = { r = 1, g = 0.35, b = 0.3 },
-          })
-        end
-      end
-      return nil, true
-    end
-  end
-
   local created = surface.create_entity({
     name = target_name,
     position = pos,
@@ -3168,6 +3583,12 @@ function M.replace_flow_control_auto(entity, player, replaced_fc)
     M.sync_cv_pump_one_way_state(created)
   end
   M.sync_overlays(created)
+  if has_replaced and shared.ISOLATE_PIPE_TIERS and fc.cross_tier then
+    local reconciled = M.reconcile_flow_control_categories(created, player)
+    if reconciled and reconciled.valid then
+      created = reconciled
+    end
+  end
   return created, true
 end
 
@@ -3221,7 +3642,7 @@ function M.cleanup_orphaned_auto_entities()
             }
             local has_real = false
             for _, other in ipairs(surf.find_entities_filtered({ area = area })) do
-              if other.valid and other ~= ae and other.type ~= "entity-ghost" and other.name == fc.real then
+              if other.valid and other ~= ae and other.type ~= "entity-ghost" and shared.flow_control_base_name(other.name) == fc.real then
                 has_real = true
                 break
               end

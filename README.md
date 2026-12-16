@@ -55,7 +55,7 @@ Every connector includes up to **2** underground connections in the base `1` ite
 ### Settings, Commands & Supported Mods
 
 - **Startup Setting — `Underground one-way valve flow rate (fluid/s)`**: Defaults to `0` (automatic: `300 fluid/s`), or can be set manually from `1` to `24000`.
-- **Startup Setting — `Prevent connections between different pipe tiers`**: Disabled by default. When enabled, pipes and underground connectors of different tiers do not connect aboveground or underground, while crafting machines, tanks, and surface pumps/valves continue connecting to all tiers.
+- **Startup Setting — `Prevent connections between different pipe tiers`**: Disabled by default (automatically hidden/enabled when an active modpack separates pipe tiers natively). When active, pipes and underground connectors of different tiers do not connect aboveground or underground, while crafting machines, tanks, and pumps/valves (both surface and underground) continue connecting across all tiers.
 - **Console Commands (Dev Setting):** When the dev `tests/` suite is present and **Enable developer & test commands** (`cfh-enable-dev-tools`) is enabled at startup (disabled by default; `tests/` and the setting are omitted from packaged release archives), registers `/cfh-kit` (admin, spawns a starter test kit) and `/cfh-test [filter|list]` (admin, lists or runs modular tests under `tests/suites/`).
 - **Supported Mods:**
   - **Nullius** (full tier/recipe/tech integration)
@@ -115,4 +115,4 @@ I(a)_bot    I(b)_bot    x
 
 - When enabled at startup, each pipe/connector tier uses its own dedicated connection category (`default` for base/Tier 1, separate tier categories for higher tiers and Nullius pipe tiers).
 - Different-tier pipes and connectors never connect aboveground or underground, ignore each other during auto-connect, autopairing, and placement guides, and allow underground runs of one tier to pass freely beneath connectors of another tier.
-- Crafting machines, boilers, generators, storage tanks, offshore pumps, infinity pipes, and surface pumps/valves automatically accept all tier categories so buildings can connect to any pipe tier (in-place upgrades between tiers also remain valid).
+- Crafting machines, boilers, generators, storage tanks, offshore pumps, infinity pipes, and pumps/valves (both surface and underground) automatically accept all tier categories so buildings and flow-control devices can bridge across pipe tiers (in-place upgrades between tiers also remain valid).

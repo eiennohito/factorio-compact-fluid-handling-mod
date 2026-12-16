@@ -792,7 +792,7 @@ table.insert(cases, {
     local pc_b = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 1), position = { 20.5, -3.5 + pc_span }, direction = D.north, force = "player" })
     pc_a.add_fluid(1, { name = FLUID_A, amount = 50 })
     pc_b.add_fluid(1, { name = FLUID_B, amount = 50 })
-    local held_fc = { tier = fc_p.tier, kind = fc_p.kind, reach = fc_dist, category = shared.tier_connection_category(fc_p.tier), is_flow_control = true }
+    local held_fc = { tier = fc_p.tier, kind = fc_p.kind, reach = fc_dist, category = (not fc_p.cross_tier) and shared.tier_connection_category(fc_p.tier) or nil, is_flow_control = true }
     local fc_specs = guides.build_dummy_specs(surface, { x = 20.5, y = -3.5 + math.floor(pc_span / 2) }, held_fc, pc_span + 6, nil, nil, nil)
     local dfc_a = ctx.specs_for(fc_specs, pc_a.position)
     local dfc_b = ctx.specs_for(fc_specs, pc_b.position)

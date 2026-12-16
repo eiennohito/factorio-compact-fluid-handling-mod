@@ -102,6 +102,9 @@ script.on_configuration_changed(function()
   init_storage()
   guides.clear_legacy_crossing_renders()
   core.cleanup_orphaned_auto_entities()
+  if shared.ISOLATE_PIPE_TIERS then
+    core.reconcile_all_flow_controls()
+  end
   core.cleanup_legacy_pump_gauges()
   core.sync_all_cv_pump_gauges()
   core.sync_all_overlays()
@@ -272,6 +275,9 @@ local function handle_flip_input(event)
   local is_horizontal = (event.input_name == "cfh-flip-h")
   local new_e, flipped = core.flip_entity_in_place(target, is_horizontal)
   if flipped and new_e and new_e.valid then
+    if shared.ISOLATE_PIPE_TIERS then
+      core.adapt_facing_flow_controls(new_e, player)
+    end
     player.selected = new_e
     guides.schedule_refresh_on_surface(new_e.surface, new_e.position)
     ensure_guide_tick()
@@ -409,8 +415,19 @@ script.on_event(defines.events.on_built_entity, function(event)
     elseif entity.type ~= "entity-ghost" and is_pipe_related_entity(entity) then
       core.cleanup_mismatched_pump_gauges_at(entity.surface, entity.position, nil)
     end
-    if shared.PUMP_NAMES[ename] or shared.CV_TO_PUMP[ename] or (shared.HAS_UG_VALVE and ename == shared.VALVE_NAME) then
+    if shared.PUMP_NAMES[ename] or shared.CV_TO_PUMP[ename] or (shared.HAS_UG_VALVE and shared.VALVE_NAMES[ename]) then
       core.sync_overlays(entity)
+    end
+    if shared.ISOLATE_PIPE_TIERS then
+      if shared.is_flow_control_entity(ename) then
+        local reconciled = core.reconcile_flow_control_categories(entity, player)
+        if reconciled and reconciled.valid then
+          entity = reconciled
+          ename = core.effective_name(entity)
+        end
+      elseif is_pipe_related_entity(entity) then
+        core.adapt_facing_flow_controls(entity, player)
+      end
     end
     if is_pipe_related_entity(entity) then
       if recordable then
@@ -435,6 +452,9 @@ script.on_event(defines.events.on_built_entity, function(event)
     local final_ent = (entity.mirroring or info.is_bp) and core.normalize_connector(entity) or entity
     if final_ent and final_ent.valid then
       core.sync_overlays(final_ent)
+      if shared.ISOLATE_PIPE_TIERS then
+        core.adapt_facing_flow_controls(final_ent, player)
+      end
       local evicted = false
       if recordable then
         evicted = core.record_recent_placed(player, final_ent)
@@ -550,6 +570,9 @@ local function handle_non_player_built(event)
     end
     if final_ent and final_ent.valid then
       core.sync_overlays(final_ent)
+      if shared.ISOLATE_PIPE_TIERS then
+        core.adapt_facing_flow_controls(final_ent, nil)
+      end
       guides.schedule_refresh_on_surface(final_ent.surface, final_ent.position)
       ensure_guide_tick()
       core.refresh_hover_lines_on_surface(final_ent.surface)
@@ -565,8 +588,19 @@ local function handle_non_player_built(event)
   elseif entity.type ~= "entity-ghost" and is_pipe_related_entity(entity) then
     core.cleanup_mismatched_pump_gauges_at(entity.surface, entity.position, nil)
   end
-  if shared.PUMP_NAMES[ename] or shared.CV_TO_PUMP[ename] or (shared.HAS_UG_VALVE and ename == shared.VALVE_NAME) then
+  if shared.PUMP_NAMES[ename] or shared.CV_TO_PUMP[ename] or (shared.HAS_UG_VALVE and shared.VALVE_NAMES[ename]) then
     core.sync_overlays(entity)
+  end
+  if shared.ISOLATE_PIPE_TIERS then
+    if shared.is_flow_control_entity(ename) then
+      local reconciled = core.reconcile_flow_control_categories(entity, nil)
+      if reconciled and reconciled.valid then
+        entity = reconciled
+        ename = core.effective_name(entity)
+      end
+    elseif is_pipe_related_entity(entity) then
+      core.adapt_facing_flow_controls(entity, nil)
+    end
   end
   if is_pipe_related_entity(entity) then
     guides.schedule_refresh_on_surface(entity.surface, nil)
@@ -717,7 +751,20 @@ end)
 
 script.on_event(defines.events.on_player_rotated_entity, function(event)
   local entity = event.entity
+  local player = event.player_index and game.get_player(event.player_index)
   if entity and entity.valid then
+    local ename = core.effective_name(entity)
+    if shared.ISOLATE_PIPE_TIERS and shared.is_flow_control_entity(ename) then
+      local reconciled, changed = core.reconcile_flow_control_categories(entity, player)
+      if changed and reconciled and reconciled.valid then
+        entity = reconciled
+        if player and player.valid then
+          player.selected = reconciled
+        end
+      end
+    elseif shared.ISOLATE_PIPE_TIERS and is_pipe_related_entity(entity) then
+      core.adapt_facing_flow_controls(entity, player)
+    end
     if shared.CV_TO_PUMP[core.effective_name(entity)] then
       core.sync_cv_pump_gauges(entity)
     end
@@ -727,7 +774,6 @@ script.on_event(defines.events.on_player_rotated_entity, function(event)
     guides.schedule_refresh_on_surface(entity.surface, entity.position)
     ensure_guide_tick()
     core.refresh_hover_lines_on_surface(entity.surface)
-    local player = event.player_index and game.get_player(event.player_index)
     if player and player.valid and player.selected == entity then
       core.sync_hover_lines(player)
     end
@@ -737,12 +783,16 @@ end)
 script.on_event(defines.events.on_player_flipped_entity, function(event)
   local entity = event.entity
   if not (entity and entity.valid) then return end
-  local info = shared.parse_entity_name(core.effective_name(entity))
+  local player = event.player_index and game.get_player(event.player_index)
+  local ename = core.effective_name(entity)
+  local info = shared.parse_entity_name(ename)
   if info and not info.is_auto and not info.is_preview then
     local norm = core.normalize_connector(entity)
     if norm and norm.valid then
       core.sync_overlays(norm)
-      local player = event.player_index and game.get_player(event.player_index)
+      if shared.ISOLATE_PIPE_TIERS then
+        core.adapt_facing_flow_controls(norm, player)
+      end
       if player and player.valid then
         player.selected = norm
       end
@@ -752,6 +802,17 @@ script.on_event(defines.events.on_player_flipped_entity, function(event)
       return
     end
   end
+  if shared.ISOLATE_PIPE_TIERS and shared.is_flow_control_entity(ename) then
+    local reconciled, changed = core.reconcile_flow_control_categories(entity, player)
+    if changed and reconciled and reconciled.valid then
+      entity = reconciled
+      if player and player.valid then
+        player.selected = reconciled
+      end
+    end
+  elseif shared.ISOLATE_PIPE_TIERS and is_pipe_related_entity(entity) then
+    core.adapt_facing_flow_controls(entity, player)
+  end
   if shared.CV_TO_PUMP[core.effective_name(entity)] then
     core.sync_cv_pump_gauges(entity)
   end
@@ -760,7 +821,6 @@ script.on_event(defines.events.on_player_flipped_entity, function(event)
     guides.schedule_refresh_on_surface(entity.surface, entity.position)
     ensure_guide_tick()
     core.refresh_hover_lines_on_surface(entity.surface)
-    local player = event.player_index and game.get_player(event.player_index)
     if player and player.valid and player.selected == entity then
       core.sync_hover_lines(player)
     end

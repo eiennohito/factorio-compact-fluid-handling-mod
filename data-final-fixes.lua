@@ -40,19 +40,25 @@ for _, pcfg in ipairs(shared.PUMPS) do
   end
 end
 
-local valve_entity = shared.VALVE and data.raw.valve and data.raw.valve[shared.VALVE.name] or nil
-if valve_entity then
+if shared.VALVE and data.raw.valve then
   local setting = settings.startup["cfh-ug-valve-flow-rate"]
   local override_per_sec = setting and setting.value or 0
+  local resolved_rate
   if override_per_sec > 0 then
-    valve_entity.flow_rate = override_per_sec / 60
+    resolved_rate = override_per_sec / 60
   else
     local src_name = shared.VALVE.source_valve
-    local src_valve = src_name and data.raw.valve and data.raw.valve[src_name] or nil
+    local src_valve = src_name and data.raw.valve[src_name] or nil
     if src_valve and src_valve.flow_rate then
-      valve_entity.flow_rate = src_valve.flow_rate
+      resolved_rate = src_valve.flow_rate
     else
-      valve_entity.flow_rate = shared.VALVE.default_flow_rate or (300 / 60)
+      resolved_rate = shared.VALVE.default_flow_rate or (300 / 60)
+    end
+  end
+  for _, v in ipairs(shared.flow_control_variants(shared.VALVE)) do
+    local ve = data.raw.valve[v.name]
+    if ve then
+      ve.flow_rate = resolved_rate
     end
   end
 end
@@ -160,10 +166,15 @@ for _, pcfg in ipairs(shared.PUMPS) do
   final_pump_trims[pcfg.id] = util.table.deepcopy(pcfg.trim_tint)
 end
 
-if shared.VALVE and valve_entity then
+if shared.VALVE then
   local vcfg = shared.VALVE
   local v_anims = sprites.make_valve_animations(vcfg.plate_tint, final_valve_trim, nil, vcfg.regular_pipe_name)
-  valve_entity.animations = v_anims
+  for _, v in ipairs(shared.flow_control_variants(vcfg)) do
+    local ve = data.raw.valve and data.raw.valve[v.name]
+    if ve then
+      ve.animations = util.table.deepcopy(v_anims)
+    end
+  end
   local valve_auto = data.raw["storage-tank"] and data.raw["storage-tank"][vcfg.name .. "-auto"]
   if valve_auto and valve_auto.pictures then
     valve_auto.pictures.picture = util.table.deepcopy(v_anims)
@@ -318,11 +329,14 @@ if mods["reskins-framework"] then
       local plate_tint = rspec.plate_tint or pcfg.plate_tint
       final_pump_trims[pcfg.id] = util.table.deepcopy(ptrim)
       local picons = maybe_label_icons(sprites.make_pump_icons(plate_tint, ptrim), ptier, false)
-      for _, ep_name in ipairs({ pcfg.name, pcfg.name .. "-cv" }) do
-        local pe = data.raw.pump and data.raw.pump[ep_name]
-        if pe then
-          pe.animations = sprites.make_pump_animations(plate_tint, ptrim)
-          pe.icons = util.table.deepcopy(picons)
+      local panims = sprites.make_pump_animations(plate_tint, ptrim)
+      for _, v in ipairs(shared.flow_control_variants(pcfg)) do
+        for _, ep_name in ipairs({ v.name, v.cv_name }) do
+          local pe = data.raw.pump and data.raw.pump[ep_name]
+          if pe then
+            pe.animations = util.table.deepcopy(panims)
+            pe.icons = util.table.deepcopy(picons)
+          end
         end
       end
       local pe_auto = data.raw["storage-tank"] and data.raw["storage-tank"][pcfg.name .. "-auto"]
@@ -418,7 +432,7 @@ if shared.ISOLATE_PIPE_TIERS then
   -- 2. Allow all non-pipe entities (machines, tanks, pumps, valves, offshore pumps, infinity pipes, etc.)
   -- whose normal connections accept "default" to connect to every custom tier category.
   local extra_cats = shared.all_custom_tier_categories()
-  if #extra_cats > 0 then
+  if shared.PACK_CONFIG.defaults.patch_non_pipe_entities and #extra_cats > 0 then
     local function patch_normal_pc(pc)
       if not (pc and type(pc) == "table") then return end
       if pc.connection_type ~= nil and pc.connection_type ~= "normal" then return end

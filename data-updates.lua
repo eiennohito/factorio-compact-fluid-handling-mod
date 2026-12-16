@@ -66,7 +66,12 @@ for _, pcfg in ipairs(shared.PUMPS) do
   if pcfg.sync_from_source and pcfg.source_pump then
     local s = data.raw.pump and data.raw.pump[pcfg.source_pump]
     local ug = pcfg.sync_extent_pipe and data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][pcfg.sync_extent_pipe] or nil
-    for _, pname in ipairs({ pcfg.name, pcfg.name .. "-cv", pcfg.name .. "-auto" }) do
+    local pump_names = { pcfg.name .. "-auto" }
+    for _, v in ipairs(shared.flow_control_variants(pcfg)) do
+      table.insert(pump_names, v.name)
+      table.insert(pump_names, v.cv_name)
+    end
+    for _, pname in ipairs(pump_names) do
       local p = (data.raw.pump and data.raw.pump[pname]) or (data.raw["storage-tank"] and data.raw["storage-tank"][pname])
       if p and s then
         p.max_health = s.max_health or p.max_health

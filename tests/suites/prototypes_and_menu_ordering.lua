@@ -212,21 +212,45 @@ table.insert(cases, {
       local gd = prototypes.entity[shared.guide_ray_name(tier.id, 1)]
       if not (gd and gd.subgroup.name == "other") then sub_ok = false end
     end
+    local shared_gd = prototypes.entity[shared.guide_ray_name(nil, 1)]
+    if not (shared_gd and shared_gd.subgroup.name == "other") then sub_ok = false end
 
-    for fc_item, spec in pairs(shared.FLOW_CONTROL_ITEMS) do
+    for _, spec in pairs(shared.FLOW_CONTROL_ITEMS) do
       local ae = prototypes.entity[spec.auto]
       if not (ae and ae.subgroup.name == "other") then sub_ok = false end
       assert_not_upgradable(spec.auto)
-      local cv_name = shared.PUMP_TO_CV[fc_item]
-      if cv_name and prototypes.entity[cv_name] then
-        if prototypes.entity[cv_name].subgroup.name ~= "other" then sub_ok = false end
-        assert_not_upgradable(cv_name)
-      end
     end
     for _, pcfg in ipairs(shared.PUMPS) do
-      for _, sfx in ipairs({ "-input", "-output" }) do
-        local gp = prototypes.entity[pcfg.gauge_base .. sfx]
-        if gp and gp.subgroup.name ~= "other" then sub_ok = false end
+      for _, v in ipairs(shared.flow_control_variants(pcfg)) do
+        if not v.is_canonical then
+          local vp = prototypes.entity[v.name]
+          if not (vp and vp.subgroup.name == "other"
+            and vp.factoriopedia_alternative == prototypes.entity[pcfg.name]) then
+            sub_ok = false
+          end
+        end
+        if prototypes.entity[v.cv_name] then
+          if prototypes.entity[v.cv_name].subgroup.name ~= "other" then sub_ok = false end
+          assert_not_upgradable(v.cv_name)
+        end
+        if v.gauge_base then
+          for _, sfx in ipairs({ "-input", "-output" }) do
+            local gp = prototypes.entity[v.gauge_base .. sfx]
+            if gp and gp.subgroup.name ~= "other" then sub_ok = false end
+          end
+        end
+      end
+    end
+    if shared.VALVE then
+      for _, v in ipairs(shared.flow_control_variants(shared.VALVE)) do
+        if not v.is_canonical then
+          local vp = prototypes.entity[v.name]
+          if not (vp and vp.subgroup.name == "other"
+            and vp.factoriopedia_alternative == prototypes.entity[shared.VALVE.name]) then
+            sub_ok = false
+          end
+          assert_not_upgradable(v.name)
+        end
       end
     end
 

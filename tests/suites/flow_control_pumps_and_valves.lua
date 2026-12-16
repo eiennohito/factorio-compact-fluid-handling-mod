@@ -309,7 +309,7 @@ table.insert(cases, {
       player.cursor_ghost = fname
       local h2 = guides.get_held_connector(player)
       player.cursor_ghost = nil
-      local exp_cat = shared.tier_connection_category(fc.tier)
+      local exp_cat = (not fc.cross_tier) and shared.tier_connection_category(fc.tier) or nil
       if not (h1 and h1.is_flow_control and h1.tier == fc.tier and h1.reach == fc.distance and h1.category == exp_cat
         and h2 and h2.is_flow_control and h2.tier == fc.tier and h2.reach == fc.distance and h2.category == exp_cat) then
         held_api_ok = false
@@ -395,7 +395,10 @@ table.insert(cases, {
         local dn1 = ctx.specs_for(p2_specs, gn1.position)
         local dn2 = ctx.specs_for(p2_specs, gn2.position)
         local dn3 = ctx.specs_for(p2_specs, gn3.position)
-        tier_iso_ok = tier_iso_ok and (dn1[D.south] == nil) and (dn2[D.south] == nil) and (dn3[D.south] == shared.tier_distance(t3_id, "gtu"))
+        tier_iso_ok = tier_iso_ok
+          and (dn1[D.south] == math.min(shared.tier_distance(t1_id, "gtu"), p2_fc.distance))
+          and (dn2[D.south] == math.min(shared.tier_distance(t2_id, "gtu"), p2_fc.distance))
+          and (dn3[D.south] == math.min(shared.tier_distance(t3_id, "gtu"), p2_fc.distance))
       end
     end
 

@@ -14,10 +14,12 @@ M.PACK = active_pack
 M.PACK_ID = active_pack.id
 M.PACK_CONFIG = pack_config
 
-local isolate_tiers = false
-if settings and settings.startup and settings.startup["cfh-isolate-pipe-tiers"] then
+local native_isolation = (active_pack.features and active_pack.features.native_pipe_tier_isolation == true)
+local isolate_tiers = native_isolation
+if (not native_isolation) and settings and settings.startup and settings.startup["cfh-isolate-pipe-tiers"] then
   isolate_tiers = (settings.startup["cfh-isolate-pipe-tiers"].value == true)
 end
+M.NATIVE_PIPE_TIER_ISOLATION = native_isolation
 M.ISOLATE_PIPE_TIERS = isolate_tiers
 
 -- Canonical entity direction for each underground mask (0..15).
@@ -323,6 +325,57 @@ function M.all_custom_tier_categories()
   return cats
 end
 
+function M.all_tier_connection_categories()
+  local override = M.PACK_CONFIG.defaults.cross_tier_categories
+  if override and #override > 0 then
+    local out = {}
+    for i = 1, #override do
+      out[i] = override[i]
+    end
+    return out
+  end
+  local cats = { "default" }
+  local seen = { ["default"] = true }
+  for _, t in ipairs(M.TIERS) do
+    local c = t.connection_category
+    if c and not seen[c] then
+      seen[c] = true
+      table.insert(cats, c)
+    end
+  end
+  return cats
+end
+
+function M.flow_control_is_cross_tier(spec)
+  return not (spec and spec.connection_category)
+end
+
+function M.flow_control_home_category(spec)
+  if not M.ISOLATE_PIPE_TIERS then
+    return "default"
+  end
+  if spec and spec.connection_category then
+    return spec.connection_category
+  end
+  return M.tier_connection_category(spec and spec.tier_id)
+end
+
+function M.flow_control_guide_category(spec)
+  if not M.ISOLATE_PIPE_TIERS then
+    return "cfh-guide"
+  end
+  if spec and spec.connection_category then
+    return M.tier_guide_category(spec.tier_id)
+  end
+  return "cfh-guide"
+end
+
+M.CROSS_TIER_CATEGORIES = M.ISOLATE_PIPE_TIERS and M.all_tier_connection_categories() or { "default" }
+M.CATEGORY_TO_INDEX = {}
+for i, c in ipairs(M.CROSS_TIER_CATEGORIES) do
+  M.CATEGORY_TO_INDEX[c] = i
+end
+
 local PARSE_ENTITY_CACHE = {}
 
 -- Parse connector entity names:
@@ -414,27 +467,8 @@ end
 
 M.PUMPS = pack_config.pumps
 M.PUMP_MAP = {}
-M.PUMP_NAMES = {}
-M.PUMP_TO_CV = {}
-M.CV_TO_PUMP = {}
-M.CV_PUMP_GAUGE_BASE = {}
-M.FLOW_CONTROL_ITEMS = {}
-
 for _, p in ipairs(M.PUMPS) do
-  local cv_name = p.name .. "-cv"
   M.PUMP_MAP[p.name] = p
-  M.PUMP_NAMES[p.name] = { id = p.id, distance = p.distance, tier = p.tier_id, gauge_base = p.gauge_base }
-  M.PUMP_NAMES[cv_name] = { id = p.id, distance = p.distance, tier = p.tier_id, gauge_base = p.gauge_base }
-  M.PUMP_TO_CV[p.name] = cv_name
-  M.CV_TO_PUMP[cv_name] = p.name
-  M.CV_PUMP_GAUGE_BASE[cv_name] = p.gauge_base
-  M.FLOW_CONTROL_ITEMS[p.name] = {
-    auto = p.name .. "-auto",
-    real = p.name,
-    kind = "pump",
-    distance = p.distance,
-    tier = p.tier_id,
-  }
 end
 
 M.VALVE = pack_config.valve
@@ -442,13 +476,135 @@ M.HAS_UG_VALVE = (M.VALVE ~= nil)
 M.VALVE_NAME = (M.VALVE and M.VALVE.name) or "cfh-ug-one-way-valve"
 M.VALVE_DISTANCE = (M.VALVE and M.VALVE.distance) or 0
 
+function M.flow_control_variant_name(base_name, in_cat, out_cat, is_cv)
+  local spec = M.PUMP_MAP[base_name] or (M.VALVE and M.VALVE.name == base_name and M.VALVE) or nil
+  local home_cat = M.flow_control_home_category(spec)
+  if not (M.ISOLATE_PIPE_TIERS and M.flow_control_is_cross_tier(spec) and #M.CROSS_TIER_CATEGORIES > 1) then
+    return is_cv and (base_name .. "-cv") or base_name
+  end
+  local ic = (in_cat and M.CATEGORY_TO_INDEX[in_cat]) and in_cat or home_cat
+  local oc = (out_cat and M.CATEGORY_TO_INDEX[out_cat]) and out_cat or home_cat
+  if ic == home_cat and oc == home_cat then
+    return is_cv and (base_name .. "-cv") or base_name
+  end
+  return base_name .. "-c" .. tostring(M.CATEGORY_TO_INDEX[ic]) .. "-" .. tostring(M.CATEGORY_TO_INDEX[oc]) .. (is_cv and "-cv" or "")
+end
+
+function M.flow_control_variants(spec)
+  local home_cat = M.flow_control_home_category(spec)
+  if not (M.ISOLATE_PIPE_TIERS and M.flow_control_is_cross_tier(spec) and #M.CROSS_TIER_CATEGORIES > 1) then
+    return {
+      {
+        name = spec.name,
+        cv_name = spec.name .. "-cv",
+        gauge_base = spec.gauge_base,
+        in_cat = home_cat,
+        out_cat = home_cat,
+        is_canonical = true,
+      },
+    }
+  end
+  local out = {}
+  for in_idx, in_cat in ipairs(M.CROSS_TIER_CATEGORIES) do
+    for out_idx, out_cat in ipairs(M.CROSS_TIER_CATEGORIES) do
+      local is_canon = (in_cat == home_cat and out_cat == home_cat)
+      local sfx = is_canon and "" or ("-c" .. tostring(in_idx) .. "-" .. tostring(out_idx))
+      table.insert(out, {
+        name = spec.name .. sfx,
+        cv_name = spec.name .. sfx .. "-cv",
+        gauge_base = spec.gauge_base and (spec.gauge_base .. sfx) or nil,
+        in_cat = in_cat,
+        out_cat = out_cat,
+        is_canonical = is_canon,
+      })
+    end
+  end
+  return out
+end
+
+M.PUMP_NAMES = {}
+M.PUMP_TO_CV = {}
+M.CV_TO_PUMP = {}
+M.CV_PUMP_GAUGE_BASE = {}
+M.VALVE_NAMES = {}
+M.FLOW_CONTROL_ITEMS = {}
+M.FLOW_CONTROL_SPEC = {}
+M.FLOW_CONTROL_BASE = {}
+
+for _, p in ipairs(M.PUMPS) do
+  local cross_tier = M.flow_control_is_cross_tier(p)
+  for _, v in ipairs(M.flow_control_variants(p)) do
+    local p_entry = {
+      id = p.id,
+      base_name = p.name,
+      kind = "pump",
+      distance = p.distance,
+      tier = p.tier_id,
+      gauge_base = v.gauge_base,
+      in_cat = v.in_cat,
+      out_cat = v.out_cat,
+      cross_tier = cross_tier,
+      is_canonical = v.is_canonical,
+      is_cv = false,
+    }
+    local cv_entry = {
+      id = p.id,
+      base_name = p.name,
+      kind = "pump",
+      distance = p.distance,
+      tier = p.tier_id,
+      gauge_base = v.gauge_base,
+      in_cat = v.in_cat,
+      out_cat = v.out_cat,
+      cross_tier = cross_tier,
+      is_canonical = v.is_canonical,
+      is_cv = true,
+    }
+    M.PUMP_NAMES[v.name] = p_entry
+    M.PUMP_NAMES[v.cv_name] = cv_entry
+    M.PUMP_TO_CV[v.name] = v.cv_name
+    M.CV_TO_PUMP[v.cv_name] = v.name
+    M.CV_PUMP_GAUGE_BASE[v.cv_name] = v.gauge_base
+    M.FLOW_CONTROL_SPEC[v.name] = p_entry
+    M.FLOW_CONTROL_SPEC[v.cv_name] = cv_entry
+    M.FLOW_CONTROL_BASE[v.name] = p.name
+    M.FLOW_CONTROL_BASE[v.cv_name] = p.name
+  end
+  M.FLOW_CONTROL_ITEMS[p.name] = {
+    auto = p.name .. "-auto",
+    real = p.name,
+    kind = "pump",
+    distance = p.distance,
+    tier = p.tier_id,
+    cross_tier = cross_tier,
+  }
+end
+
 if M.VALVE then
+  local cross_tier = M.flow_control_is_cross_tier(M.VALVE)
+  for _, v in ipairs(M.flow_control_variants(M.VALVE)) do
+    local v_entry = {
+      base_name = M.VALVE.name,
+      kind = "valve",
+      distance = M.VALVE.distance,
+      tier = M.VALVE.tier_id,
+      in_cat = v.in_cat,
+      out_cat = v.out_cat,
+      cross_tier = cross_tier,
+      is_canonical = v.is_canonical,
+      is_cv = false,
+    }
+    M.VALVE_NAMES[v.name] = v_entry
+    M.FLOW_CONTROL_SPEC[v.name] = v_entry
+    M.FLOW_CONTROL_BASE[v.name] = M.VALVE.name
+  end
   M.FLOW_CONTROL_ITEMS[M.VALVE.name] = {
     auto = M.VALVE.name .. "-auto",
     real = M.VALVE.name,
     kind = "valve",
     distance = M.VALVE.distance,
     tier = M.VALVE.tier_id,
+    cross_tier = cross_tier,
   }
 end
 
@@ -457,9 +613,13 @@ for _, spec in pairs(M.FLOW_CONTROL_ITEMS) do
   M.FLOW_CONTROL_AUTO_TO_REAL[spec.auto] = spec
 end
 
+function M.flow_control_base_name(name)
+  return name and M.FLOW_CONTROL_BASE[name] or nil
+end
+
 function M.is_flow_control_entity(name)
   if not name then return false end
-  return M.PUMP_NAMES[name] ~= nil or (M.HAS_UG_VALVE and name == M.VALVE_NAME)
+  return M.FLOW_CONTROL_SPEC[name] ~= nil
 end
 
 return M

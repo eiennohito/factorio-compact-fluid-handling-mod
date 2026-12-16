@@ -17,13 +17,15 @@ if active_pack.features and active_pack.features.has_ug_valve then
   })
 end
 
-table.insert(mod_settings, {
-  type = "bool-setting",
-  name = "cfh-isolate-pipe-tiers",
-  setting_type = "startup",
-  default_value = false,
-  order = "b",
-})
+if not (active_pack.features and active_pack.features.native_pipe_tier_isolation) then
+  table.insert(mod_settings, {
+    type = "bool-setting",
+    name = "cfh-isolate-pipe-tiers",
+    setting_type = "startup",
+    default_value = false,
+    order = "b",
+  })
+end
 
 if pcall(require, "tests.manifest") then
   table.insert(mod_settings, {
