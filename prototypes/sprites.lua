@@ -192,62 +192,147 @@ local function append_cropped_pipe_layers(dst, sprite, extra_tint, crop_mode, wo
   end
 end
 
-local function append_arrow_layers(dst, world_mask, arrow_tint)
+M.GTU_PLATE_SHIFT = shared.GTU_PLATE_SHIFT
+
+local function shift_copy(s)
+  if not s then return { 0, 0 } end
+  return { s[1] or s.x or 0, s[2] or s.y or 0 }
+end
+
+local function append_arrow_layers(dst, world_mask, arrow_tint, shift)
+  local extra = shift and { shift = shift_copy(shift) } or nil
   for _, spec in ipairs(DIR_SPECS) do
     if shared.has_bit(world_mask, spec.bit) then
-      table.insert(dst, tile_layer("arrow-frame-" .. spec.sfx .. ".png"))
-      table.insert(dst, tile_layer("arrow-" .. spec.sfx .. ".png", arrow_tint))
+      table.insert(dst, tile_layer("arrow-frame-" .. spec.sfx .. ".png", nil, extra))
+      table.insert(dst, tile_layer("arrow-" .. spec.sfx .. ".png", arrow_tint, extra))
     end
   end
+end
+
+local function append_gtu_plate_layers(dst, tier, facing_dir)
+  local extra_base = { shift = shift_copy(M.GTU_PLATE_SHIFT[facing_dir]) }
+  local extra_sh = { draw_as_shadow = true, shift = shift_copy(M.GTU_PLATE_SHIFT[facing_dir]) }
+  table.insert(dst, tile_layer("gtu-plate-shadow.png", nil, extra_sh))
+  table.insert(dst, tile_layer("gtu-plate-base.png", tier.plate_tint, extra_base))
+  table.insert(dst, tile_layer("gtu-plate-wear.png", nil, extra_base))
+end
+
+local function append_gtu_top_layers(dst, tier, world_mask, facing_dir, source_pictures)
+  local src_pic = resolve_source_dir_pic(source_pictures, tier, facing_dir)
+  local pipe_tint = tier and tier.source_pipe_tint or nil
+  if src_pic then
+    append_sprite_layers(dst, src_pic, pipe_tint)
+  end
+  append_arrow_layers(dst, world_mask, tier.arrow_tint, M.GTU_PLATE_SHIFT[facing_dir])
+end
+
+local function append_hatch_plate_layers(dst, plate_tint, trim_tint, is_closed, repeat_count)
+  local sh_extra = { draw_as_shadow = true }
+  local rep_extra = repeat_count and { repeat_count = repeat_count } or nil
+  if repeat_count then
+    sh_extra.repeat_count = repeat_count
+  end
+  if is_closed then
+    table.insert(dst, tile_layer("utu-closed-shadow.png", nil, sh_extra))
+    table.insert(dst, tile_layer("utu-closed-base.png", plate_tint, rep_extra))
+    table.insert(dst, tile_layer("utu-closed-wear.png", nil, rep_extra))
+    table.insert(dst, tile_layer("utu-closed-trim.png", trim_tint, rep_extra))
+  else
+    table.insert(dst, tile_layer("hatch-shadow.png", nil, sh_extra))
+    table.insert(dst, tile_layer("hatch-pit.png", nil, rep_extra))
+    table.insert(dst, tile_layer("hatch-frame-base.png", plate_tint, rep_extra))
+    table.insert(dst, tile_layer("hatch-frame-wear.png", nil, rep_extra))
+    table.insert(dst, tile_layer("hatch-trim.png", trim_tint, rep_extra))
+  end
+end
+
+local function append_utu_pit_contents(dst, tier, world_mask, source_pipe_pictures)
+  local conn_count = shared.mask_popcount(world_mask or 0)
+  local pipe_pic = resolve_source_pipe_pic(source_pipe_pictures, tier, world_mask)
+  local pit_pipe_tint = (tier and tier.pit_pipe_tint) or { r = 0.86, g = 0.88, b = 0.90, a = 1 }
+  if pipe_pic then
+    local crop_mode = (conn_count == 1) and "ending" or "pipe"
+    append_cropped_pipe_layers(dst, pipe_pic, pit_pipe_tint, crop_mode, world_mask)
+  end
+end
+
+local function build_connector_plate_dir_sprite(tier, kind, world_mask, facing_dir)
+  local layers = {}
+  if kind == "gtu" then
+    append_gtu_plate_layers(layers, tier, facing_dir)
+  else
+    local is_closed = (shared.mask_popcount(world_mask or 0) == 0)
+    append_hatch_plate_layers(layers, tier.plate_tint, tier.trim_tint, is_closed)
+  end
+  return { layers = layers }
+end
+
+local function build_connector_top_dir_sprite(tier, kind, world_mask, facing_dir, source_pictures, source_pipe_pictures)
+  local layers = {}
+  if kind == "gtu" then
+    append_gtu_top_layers(layers, tier, world_mask, facing_dir, source_pictures)
+    return { layers = layers }
+  end
+
+  local conn_count = shared.mask_popcount(world_mask or 0)
+  if conn_count == 0 then
+    -- Minimal center panel on `object` so closed UTU ghosts/blueprints remain visible
+    table.insert(layers, tile_layer("utu-closed-center-base.png", tier.plate_tint))
+    table.insert(layers, tile_layer("utu-closed-center-wear.png"))
+    return { layers = layers }
+  end
+
+  append_utu_pit_contents(layers, tier, world_mask, source_pipe_pictures)
+  table.insert(layers, tile_layer("pit-cover-base.png", tier.plate_tint))
+  table.insert(layers, tile_layer("pit-cover-wear.png"))
+  table.insert(layers, tile_layer("hatch-glass.png"))
+  append_arrow_layers(layers, world_mask, tier.arrow_tint)
+  return { layers = layers }
 end
 
 local function build_connector_dir_sprite(tier, kind, world_mask, facing_dir, source_pictures, source_pipe_pictures)
   local layers = {}
 
   if kind == "gtu" then
-    table.insert(layers, tile_layer("gtu-plate-shadow.png", nil, { draw_as_shadow = true }))
-    table.insert(layers, tile_layer("gtu-plate-base.png", tier.plate_tint))
-    table.insert(layers, tile_layer("gtu-plate-wear.png"))
-
-    local src_pic = resolve_source_dir_pic(source_pictures, tier, facing_dir)
-    local pipe_tint = tier and tier.source_pipe_tint or nil
-    if src_pic then
-      append_sprite_layers(layers, src_pic, pipe_tint)
-    end
-
-    append_arrow_layers(layers, world_mask, tier.arrow_tint)
+    append_gtu_plate_layers(layers, tier, facing_dir)
+    append_gtu_top_layers(layers, tier, world_mask, facing_dir, source_pictures)
     return { layers = layers }
   end
 
   local conn_count = shared.mask_popcount(world_mask or 0)
   if conn_count == 0 then
-    -- 0 connections: solid bolted plate, nothing inside
-    table.insert(layers, tile_layer("utu-closed-shadow.png", nil, { draw_as_shadow = true }))
-    table.insert(layers, tile_layer("utu-closed-base.png", tier.plate_tint))
-    table.insert(layers, tile_layer("utu-closed-wear.png"))
-    table.insert(layers, tile_layer("utu-closed-trim.png", tier.trim_tint))
+    append_hatch_plate_layers(layers, tier.plate_tint, tier.trim_tint, true)
     return { layers = layers }
   end
 
-  -- UTU (1 connection -> single connector, 2+ -> clean pipe artwork):
-  -- shadow -> trench floor -> real native cropped pipe -> bolted cast-iron hatch + glass -> aligned chevrons
+  -- Full composite UTU (for cursor/preview/auto tanks)
   table.insert(layers, tile_layer("hatch-shadow.png", nil, { draw_as_shadow = true }))
   table.insert(layers, tile_layer("hatch-pit.png"))
-
-  local pipe_pic = resolve_source_pipe_pic(source_pipe_pictures, tier, world_mask)
-  local pit_pipe_tint = (tier and tier.pit_pipe_tint) or { r = 0.86, g = 0.88, b = 0.90, a = 1 }
-  if pipe_pic then
-    local crop_mode = (conn_count == 1) and "ending" or "pipe"
-    append_cropped_pipe_layers(layers, pipe_pic, pit_pipe_tint, crop_mode, world_mask)
-  end
-
+  append_utu_pit_contents(layers, tier, world_mask, source_pipe_pictures)
   table.insert(layers, tile_layer("hatch-frame-base.png", tier.plate_tint))
   table.insert(layers, tile_layer("hatch-frame-wear.png"))
   table.insert(layers, tile_layer("hatch-glass.png"))
   table.insert(layers, tile_layer("hatch-trim.png", tier.trim_tint))
-
   append_arrow_layers(layers, world_mask, tier.arrow_tint)
   return { layers = layers }
+end
+
+function M.make_connector_plate_pictures(tier, kind, local_mask)
+  return {
+    north = build_connector_plate_dir_sprite(tier, kind, shared.local_to_world(local_mask, D.north), D.north),
+    east  = build_connector_plate_dir_sprite(tier, kind, shared.local_to_world(local_mask, D.east),  D.east),
+    south = build_connector_plate_dir_sprite(tier, kind, shared.local_to_world(local_mask, D.south), D.south),
+    west  = build_connector_plate_dir_sprite(tier, kind, shared.local_to_world(local_mask, D.west),  D.west),
+  }
+end
+
+function M.make_connector_top_pictures(tier, kind, local_mask, source_pictures, source_pipe_pictures)
+  return {
+    north = build_connector_top_dir_sprite(tier, kind, shared.local_to_world(local_mask, D.north), D.north, source_pictures, source_pipe_pictures),
+    east  = build_connector_top_dir_sprite(tier, kind, shared.local_to_world(local_mask, D.east),  D.east,  source_pictures, source_pipe_pictures),
+    south = build_connector_top_dir_sprite(tier, kind, shared.local_to_world(local_mask, D.south), D.south, source_pictures, source_pipe_pictures),
+    west  = build_connector_top_dir_sprite(tier, kind, shared.local_to_world(local_mask, D.west),  D.west,  source_pictures, source_pipe_pictures),
+  }
 end
 
 function M.make_connector_pictures(tier, kind, local_mask, source_pictures, source_pipe_pictures)
@@ -256,6 +341,18 @@ function M.make_connector_pictures(tier, kind, local_mask, source_pictures, sour
     east  = build_connector_dir_sprite(tier, kind, shared.local_to_world(local_mask, D.east),  D.east,  source_pictures, source_pipe_pictures),
     south = build_connector_dir_sprite(tier, kind, shared.local_to_world(local_mask, D.south), D.south, source_pictures, source_pipe_pictures),
     west  = build_connector_dir_sprite(tier, kind, shared.local_to_world(local_mask, D.west),  D.west,  source_pictures, source_pipe_pictures),
+  }
+end
+
+function M.make_hatch_plate_pictures(plate_tint, trim_tint)
+  local layers = {}
+  append_hatch_plate_layers(layers, plate_tint, trim_tint, false)
+  local sprite = { layers = layers }
+  return {
+    north = util.table.deepcopy(sprite),
+    east  = util.table.deepcopy(sprite),
+    south = util.table.deepcopy(sprite),
+    west  = util.table.deepcopy(sprite),
   }
 end
 
@@ -300,66 +397,81 @@ local VANILLA_PUMP_CORE = {
     filename = "__base__/graphics/entity/pump/pump-north.png",
     width = 103,
     height = 164,
-    scale = 0.120,
-    shift = { 4.5 / 64, 12.5 / 64 },
+    scale = 0.105,
+    shift = { 4.0 / 64, 12.0 / 64 },
   },
   e = {
     filename = "__base__/graphics/entity/pump/pump-east.png",
     width = 130,
     height = 109,
-    scale = 0.170,
-    shift = { -0.2 / 64, 14.2 / 64 },
+    scale = 0.155,
+    shift = { -0.2 / 64, 13.8 / 64 },
   },
   s = {
     filename = "__base__/graphics/entity/pump/pump-south.png",
     width = 114,
     height = 160,
-    scale = 0.120,
-    shift = { 6.0 / 64, 8.9 / 64 },
+    scale = 0.105,
+    shift = { 5.2 / 64, 9.0 / 64 },
   },
   w = {
     filename = "__base__/graphics/entity/pump/pump-west.png",
     width = 131,
     height = 111,
-    scale = 0.170,
-    shift = { 0.0, 14.0 / 64 },
+    scale = 0.155,
+    shift = { 0.0, 13.6 / 64 },
   },
 }
 
-local function make_pump_dir_anim(plate_tint, trim_tint, sfx)
+local function make_pump_dir_anim(plate_tint, trim_tint, sfx, include_plate)
   local core = VANILLA_PUMP_CORE[sfx]
-  return {
-    layers = {
-      tile_layer("hatch-shadow.png", nil, { draw_as_shadow = true, repeat_count = 32 }),
-      tile_layer("hatch-pit.png", nil, { repeat_count = 32 }),
-      {
-        filename = core.filename,
-        priority = "extra-high",
-        width = core.width,
-        height = core.height,
-        scale = core.scale,
-        shift = core.shift,
-        line_length = 8,
-        frame_count = 32,
-        animation_speed = 0.5,
-        tint = { r = 0.92, g = 0.93, b = 0.94, a = 1 },
-      },
-      tile_layer("hatch-frame-base.png", plate_tint, { repeat_count = 32 }),
-      tile_layer("hatch-frame-wear.png", nil, { repeat_count = 32 }),
-      tile_layer("hatch-glass.png", nil, { repeat_count = 32 }),
-      tile_layer("hatch-trim.png", trim_tint, { repeat_count = 32 }),
-      tile_layer("flow-frame-" .. sfx .. ".png", nil, { repeat_count = 32 }),
-      tile_layer("flow-arrow-" .. sfx .. ".png", trim_tint, { repeat_count = 32 }),
-    },
-  }
+  local layers = {}
+  if include_plate then
+    table.insert(layers, tile_layer("hatch-shadow.png", nil, { draw_as_shadow = true, repeat_count = 32 }))
+    table.insert(layers, tile_layer("hatch-pit.png", nil, { repeat_count = 32 }))
+  end
+  table.insert(layers, {
+    filename = core.filename,
+    priority = "extra-high",
+    width = core.width,
+    height = core.height,
+    scale = core.scale,
+    shift = core.shift,
+    line_length = 8,
+    frame_count = 32,
+    animation_speed = 0.5,
+    tint = { r = 0.92, g = 0.93, b = 0.94, a = 1 },
+  })
+  if include_plate then
+    table.insert(layers, tile_layer("hatch-frame-base.png", plate_tint, { repeat_count = 32 }))
+    table.insert(layers, tile_layer("hatch-frame-wear.png", nil, { repeat_count = 32 }))
+    table.insert(layers, tile_layer("hatch-glass.png", nil, { repeat_count = 32 }))
+    table.insert(layers, tile_layer("hatch-trim.png", trim_tint, { repeat_count = 32 }))
+  else
+    table.insert(layers, tile_layer("pit-cover-base.png", plate_tint, { repeat_count = 32 }))
+    table.insert(layers, tile_layer("pit-cover-wear.png", nil, { repeat_count = 32 }))
+    table.insert(layers, tile_layer("hatch-glass.png", nil, { repeat_count = 32 }))
+  end
+  table.insert(layers, tile_layer("flow-frame-" .. sfx .. ".png", nil, { repeat_count = 32 }))
+  table.insert(layers, tile_layer("flow-arrow-" .. sfx .. ".png", trim_tint, { repeat_count = 32 }))
+  return { layers = layers }
 end
 
 function M.make_pump_animations(plate_tint, trim_tint)
   return {
-    north = make_pump_dir_anim(plate_tint, trim_tint, "n"),
-    east  = make_pump_dir_anim(plate_tint, trim_tint, "e"),
-    south = make_pump_dir_anim(plate_tint, trim_tint, "s"),
-    west  = make_pump_dir_anim(plate_tint, trim_tint, "w"),
+    north = make_pump_dir_anim(plate_tint, trim_tint, "n", true),
+    east  = make_pump_dir_anim(plate_tint, trim_tint, "e", true),
+    south = make_pump_dir_anim(plate_tint, trim_tint, "s", true),
+    west  = make_pump_dir_anim(plate_tint, trim_tint, "w", true),
+  }
+end
+
+function M.make_pump_top_animations(plate_tint, trim_tint)
+  return {
+    north = make_pump_dir_anim(plate_tint, trim_tint, "n", false),
+    east  = make_pump_dir_anim(plate_tint, trim_tint, "e", false),
+    south = make_pump_dir_anim(plate_tint, trim_tint, "s", false),
+    west  = make_pump_dir_anim(plate_tint, trim_tint, "w", false),
   }
 end
 
@@ -399,14 +511,15 @@ function M.make_pump_pictures(plate_tint, trim_tint)
   }
 end
 
-local function make_valve_dir_anim(plate_tint, trim_tint, sfx, source_pipe_pictures, regular_pipe_name)
+local function make_valve_dir_anim(plate_tint, trim_tint, sfx, source_pipe_pictures, regular_pipe_name, include_plate)
   local is_ns = (sfx == "n" or sfx == "s")
   local orient = is_ns and "ns" or "ew"
   local pipe_key = is_ns and "straight_vertical" or "straight_horizontal"
-  local layers = {
-    tile_layer("hatch-shadow.png", nil, { draw_as_shadow = true }),
-    tile_layer("hatch-pit.png"),
-  }
+  local layers = {}
+  if include_plate then
+    table.insert(layers, tile_layer("hatch-shadow.png", nil, { draw_as_shadow = true }))
+    table.insert(layers, tile_layer("hatch-pit.png"))
+  end
   local fallback_pipe = (shared.VALVE and shared.VALVE.regular_pipe_name)
     or (shared.TIERS[1] and (shared.TIERS[1].regular_pipe_entity or shared.TIERS[1].regular_pipe_item))
     or "pipe"
@@ -415,10 +528,16 @@ local function make_valve_dir_anim(plate_tint, trim_tint, sfx, source_pipe_pictu
     append_cropped_pipe_layers(layers, pipe_pic, { r = 0.86, g = 0.88, b = 0.90, a = 1 }, "pipe")
   end
   table.insert(layers, tile_layer("valve-gate-" .. orient .. ".png"))
-  table.insert(layers, tile_layer("hatch-frame-base.png", plate_tint))
-  table.insert(layers, tile_layer("hatch-frame-wear.png"))
-  table.insert(layers, tile_layer("hatch-glass.png"))
-  table.insert(layers, tile_layer("hatch-trim.png", trim_tint))
+  if include_plate then
+    table.insert(layers, tile_layer("hatch-frame-base.png", plate_tint))
+    table.insert(layers, tile_layer("hatch-frame-wear.png"))
+    table.insert(layers, tile_layer("hatch-glass.png"))
+    table.insert(layers, tile_layer("hatch-trim.png", trim_tint))
+  else
+    table.insert(layers, tile_layer("pit-cover-base.png", plate_tint))
+    table.insert(layers, tile_layer("pit-cover-wear.png"))
+    table.insert(layers, tile_layer("hatch-glass.png"))
+  end
   table.insert(layers, tile_layer("valve-frame-" .. sfx .. ".png"))
   table.insert(layers, tile_layer("valve-arrow-" .. sfx .. ".png", trim_tint))
   return { layers = layers }
@@ -426,10 +545,19 @@ end
 
 function M.make_valve_animations(plate_tint, trim_tint, source_pipe_pictures, regular_pipe_name)
   return {
-    north = make_valve_dir_anim(plate_tint, trim_tint, "n", source_pipe_pictures, regular_pipe_name),
-    east  = make_valve_dir_anim(plate_tint, trim_tint, "e", source_pipe_pictures, regular_pipe_name),
-    south = make_valve_dir_anim(plate_tint, trim_tint, "s", source_pipe_pictures, regular_pipe_name),
-    west  = make_valve_dir_anim(plate_tint, trim_tint, "w", source_pipe_pictures, regular_pipe_name),
+    north = make_valve_dir_anim(plate_tint, trim_tint, "n", source_pipe_pictures, regular_pipe_name, true),
+    east  = make_valve_dir_anim(plate_tint, trim_tint, "e", source_pipe_pictures, regular_pipe_name, true),
+    south = make_valve_dir_anim(plate_tint, trim_tint, "s", source_pipe_pictures, regular_pipe_name, true),
+    west  = make_valve_dir_anim(plate_tint, trim_tint, "w", source_pipe_pictures, regular_pipe_name, true),
+  }
+end
+
+function M.make_valve_top_animations(plate_tint, trim_tint, source_pipe_pictures, regular_pipe_name)
+  return {
+    north = make_valve_dir_anim(plate_tint, trim_tint, "n", source_pipe_pictures, regular_pipe_name, false),
+    east  = make_valve_dir_anim(plate_tint, trim_tint, "e", source_pipe_pictures, regular_pipe_name, false),
+    south = make_valve_dir_anim(plate_tint, trim_tint, "s", source_pipe_pictures, regular_pipe_name, false),
+    west  = make_valve_dir_anim(plate_tint, trim_tint, "w", source_pipe_pictures, regular_pipe_name, false),
   }
 end
 

@@ -1590,16 +1590,16 @@ function M.sync_overlays(entity)
   local info = shared.parse_entity_name(ename)
   if info and not info.is_auto and not info.is_preview and not info.is_bp then
     local actual_wmask = M.get_connector_world_mask(entity)
+    local target_offset = (info.kind == "gtu") and shared.GTU_PLATE_SHIFT[entity.direction] or nil
     if info.kind == "gtu" then
       local port_bit = shared.dir_to_bit(entity.direction)
-      for _, spec in ipairs(DIR_BIT_OVERLAY) do
-        if shared.has_bit(actual_wmask, spec.bit) and (spec.bit == 4 or spec.bit == port_bit) then
-          table.insert(draw_specs, { sprite = "cfh-ov-" .. info.tier .. "-" .. spec.sfx })
+      if shared.has_bit(actual_wmask, port_bit) then
+        for _, spec in ipairs(DIR_BIT_OVERLAY) do
+          if spec.bit == port_bit then
+            table.insert(draw_specs, { sprite = "cfh-ov-" .. info.tier .. "-" .. spec.sfx, offset = target_offset })
+            break
+          end
         end
-      end
-    else
-      if shared.has_bit(actual_wmask, 4) then
-        table.insert(draw_specs, { sprite = "cfh-ov-" .. info.tier .. "-s" })
       end
     end
 
@@ -1610,24 +1610,12 @@ function M.sync_overlays(entity)
           local has_act = shared.has_bit(actual_wmask, spec.bit)
           local has_pln = shared.has_bit(planned_wmask, spec.bit)
           if has_pln and not has_act then
-            table.insert(draw_specs, { sprite = "cfh-ov-" .. info.tier .. "-" .. spec.sfx, tint = QUEUED_ADD_TINT })
+            table.insert(draw_specs, { sprite = "cfh-ov-" .. info.tier .. "-" .. spec.sfx, tint = QUEUED_ADD_TINT, offset = target_offset })
           elseif has_act and not has_pln then
-            table.insert(draw_specs, { sprite = "cfh-ov-" .. info.tier .. "-" .. spec.sfx, tint = QUEUED_REMOVE_TINT })
+            table.insert(draw_specs, { sprite = "cfh-ov-" .. info.tier .. "-" .. spec.sfx, tint = QUEUED_REMOVE_TINT, offset = target_offset })
           end
         end
       end
-    end
-  elseif shared.PUMP_NAMES[ename] or shared.CV_TO_PUMP[ename] then
-    if entity.direction == D.north or entity.direction == D.south then
-      local pspec = shared.PUMP_NAMES[ename]
-      local idx = (pspec and pspec.id) or "1"
-      local sfx = (entity.direction == D.north) and "n" or "s"
-      table.insert(draw_specs, { sprite = "cfh-ov-pump-" .. idx .. "-" .. sfx })
-    end
-  elseif shared.HAS_UG_VALVE and shared.VALVE_NAMES[ename] then
-    if entity.direction == D.north or entity.direction == D.south then
-      local sfx = (entity.direction == D.north) and "n" or "s"
-      table.insert(draw_specs, { sprite = "cfh-ov-valve-" .. sfx })
     end
   end
 
@@ -1637,9 +1625,10 @@ function M.sync_overlays(entity)
   storage.overlay_pos_for_uid = storage.overlay_pos_for_uid or {}
   local created_objs = {}
   for _, spec in ipairs(draw_specs) do
+    local target = spec.offset and { entity = entity, offset = spec.offset } or entity
     local obj = rendering.draw_sprite({
       sprite = spec.sprite,
-      target = entity,
+      target = target,
       surface = surface,
       render_layer = "higher-object-above",
       tint = spec.tint,

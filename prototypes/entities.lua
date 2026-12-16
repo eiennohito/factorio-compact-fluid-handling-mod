@@ -306,7 +306,9 @@ local function make_connector_variants(tier, next_tier)
       real.order = string.format("cfh-%s-%s-m%02d", tier.id, (kind == "utu") and "a-utu" or "b-gtu", mask)
       real.collision_box = { { -0.29, -0.29 }, { 0.29, 0.29 } }
       real.selection_box = { { -0.5, -0.5 }, { 0.5, 0.5 } }
-      real.pictures = sprites.make_connector_pictures(tier, kind, mask, base_ptg and base_ptg.pictures)
+      real.integration_patch_render_layer = "floor"
+      real.integration_patch = sprites.make_connector_plate_pictures(tier, kind, mask)
+      real.pictures = sprites.make_connector_top_pictures(tier, kind, mask, base_ptg and base_ptg.pictures)
       real.visualization = nil
       real.disabled_visualization = nil
       real.draw_fluid_icon_override = true
@@ -598,7 +600,9 @@ local function make_ug_pump(cfg)
     p.selection_box = { { -0.5, -0.5 }, { 0.5, 0.5 } }
     p.pumping_speed = cfg.pumping_speed
     p.energy_usage = cfg.energy_usage
-    p.animations = sprites.make_pump_animations(cfg.plate_tint, cfg.trim_tint)
+    p.integration_patch_render_layer = "floor"
+    p.integration_patch = sprites.make_hatch_plate_pictures(cfg.plate_tint, cfg.trim_tint)
+    p.animations = sprites.make_pump_top_animations(cfg.plate_tint, cfg.trim_tint)
     p.fluid_animation = nil
     p.glass_pictures = nil
     p.wagon_connection_graphics = nil
@@ -728,6 +732,8 @@ if shared.VALVE then
   local valve_guide_cat = shared.flow_control_guide_category(vcfg)
   local valve_icons = sprites.make_valve_icons(vcfg.plate_tint, vcfg.trim_tint)
   local valve_anims = sprites.make_valve_animations(vcfg.plate_tint, vcfg.trim_tint, nil, vcfg.regular_pipe_name)
+  local valve_plate = sprites.make_hatch_plate_pictures(vcfg.plate_tint, vcfg.trim_tint)
+  local valve_top_anims = sprites.make_valve_top_animations(vcfg.plate_tint, vcfg.trim_tint, nil, vcfg.regular_pipe_name)
   local valve_loc_desc = { "entity-description.cfh-ug-one-way-valve", tostring(vcfg.distance) }
   local variants = shared.flow_control_variants(vcfg)
 
@@ -787,7 +793,9 @@ if shared.VALVE then
       mode = "one-way",
       flow_rate = vcfg.default_flow_rate,
       show_fluid_visualization_when_in_cursor = true,
-      animations = util.table.deepcopy(valve_anims),
+      integration_patch_render_layer = "floor",
+      integration_patch = util.table.deepcopy(valve_plate),
+      animations = util.table.deepcopy(valve_top_anims),
       fluid_box = {
         volume = vcfg.volume,
         pipe_connections = { valve_pc_in, valve_pc_out },

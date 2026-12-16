@@ -98,7 +98,9 @@ for _, tier in ipairs(shared.TIERS) do
           gtu_real.fluid_box.pipe_covers = util.table.deepcopy(covers)
         end
         if src_pics then
-          gtu_real.pictures = sprites.make_connector_pictures(tier, "gtu", mask, src_pics, src_pipe_pics)
+          gtu_real.integration_patch_render_layer = "floor"
+          gtu_real.integration_patch = sprites.make_connector_plate_pictures(tier, "gtu", mask)
+          gtu_real.pictures = sprites.make_connector_top_pictures(tier, "gtu", mask, src_pics, src_pipe_pics)
         end
       end
       local gtu_prev = data.raw["storage-tank"] and data.raw["storage-tank"][shared.preview_name(tier.id, "gtu", mask)]
@@ -144,7 +146,9 @@ for _, tier in ipairs(shared.TIERS) do
       if src_pipe_pics then
         local utu_real = data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][shared.entity_name(tier.id, "utu", mask)]
         if utu_real then
-          utu_real.pictures = sprites.make_connector_pictures(tier, "utu", mask, src_pics, src_pipe_pics)
+          utu_real.integration_patch_render_layer = "floor"
+          utu_real.integration_patch = sprites.make_connector_plate_pictures(tier, "utu", mask)
+          utu_real.pictures = sprites.make_connector_top_pictures(tier, "utu", mask, src_pics, src_pipe_pics)
         end
         local utu_prev = data.raw["storage-tank"] and data.raw["storage-tank"][shared.preview_name(tier.id, "utu", mask)]
         if utu_prev and utu_prev.pictures then
@@ -169,10 +173,14 @@ end
 if shared.VALVE then
   local vcfg = shared.VALVE
   local v_anims = sprites.make_valve_animations(vcfg.plate_tint, final_valve_trim, nil, vcfg.regular_pipe_name)
+  local v_plate = sprites.make_hatch_plate_pictures(vcfg.plate_tint, final_valve_trim)
+  local v_top_anims = sprites.make_valve_top_animations(vcfg.plate_tint, final_valve_trim, nil, vcfg.regular_pipe_name)
   for _, v in ipairs(shared.flow_control_variants(vcfg)) do
     local ve = data.raw.valve and data.raw.valve[v.name]
     if ve then
-      ve.animations = util.table.deepcopy(v_anims)
+      ve.integration_patch_render_layer = "floor"
+      ve.integration_patch = util.table.deepcopy(v_plate)
+      ve.animations = util.table.deepcopy(v_top_anims)
     end
   end
   local valve_auto = data.raw["storage-tank"] and data.raw["storage-tank"][vcfg.name .. "-auto"]
@@ -273,7 +281,9 @@ if mods["reskins-framework"] then
         for mask = 0, 15 do
           local re = data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][shared.entity_name(tier.id, kind, mask)]
           if re then
-            re.pictures = sprites.make_connector_pictures(palette_tier, kind, mask)
+            re.integration_patch_render_layer = "floor"
+            re.integration_patch = sprites.make_connector_plate_pictures(palette_tier, kind, mask)
+            re.pictures = sprites.make_connector_top_pictures(palette_tier, kind, mask)
             re.icons = util.table.deepcopy(labeled_icons)
           end
 
@@ -329,11 +339,14 @@ if mods["reskins-framework"] then
       local plate_tint = rspec.plate_tint or pcfg.plate_tint
       final_pump_trims[pcfg.id] = util.table.deepcopy(ptrim)
       local picons = maybe_label_icons(sprites.make_pump_icons(plate_tint, ptrim), ptier, false)
-      local panims = sprites.make_pump_animations(plate_tint, ptrim)
+      local pplate = sprites.make_hatch_plate_pictures(plate_tint, ptrim)
+      local panims = sprites.make_pump_top_animations(plate_tint, ptrim)
       for _, v in ipairs(shared.flow_control_variants(pcfg)) do
         for _, ep_name in ipairs({ v.name, v.cv_name }) do
           local pe = data.raw.pump and data.raw.pump[ep_name]
           if pe then
+            pe.integration_patch_render_layer = "floor"
+            pe.integration_patch = util.table.deepcopy(pplate)
             pe.animations = util.table.deepcopy(panims)
             pe.icons = util.table.deepcopy(picons)
           end

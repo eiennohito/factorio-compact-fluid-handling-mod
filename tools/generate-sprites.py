@@ -47,31 +47,26 @@ HALF_VEC = (LIGHT_DIR + VIEW_DIR) / np.linalg.norm(LIGHT_DIR + VIEW_DIR)
 
 # Single identical plate / uniform chevron coordinates shared across ALL entities (GTU, UTU, Pump, Valve)
 CX, CY = 64.0, 74.5
-HATCH_HX, HATCH_HY = 30.0, 21.5      # x in [34..94], y in [53.0..96.0] (43px tall)
+HATCH_HX, HATCH_HY = 31.5, 24.0      # x in [32.5..95.5], y in [50.5..98.5] (48px tall)
 PLATE_CHAMFER = 6.0
-SKIRT_H = 3.0                          # 3px south-facing 3D depth skirt down to y = 99.0
+SKIRT_H = 3.0                          # 3px south-facing 3D depth skirt down to y = 101.5
 PIT_HX, PIT_HY = 19.0, 13.0           # x in [45..83], y in [61.5..87.5]
+PIT_COVER_HX, PIT_COVER_HY = 22.5, 16.0  # x in [41.5..86.5], y in [58.5..90.5]
+GTU_SOCKET_RX, GTU_SOCKET_RY = 26.0, 18.8  # faux-45-deg elliptical socket for 51x37 pipe-to-ground collar
 
 ARROW_POS = {
-    "n": (64.0, 57.0),
-    "e": (88.0, 74.5),
-    "s": (64.0, 92.0),
-    "w": (40.0, 74.5),
+    "n": (64.0, 58.0),
+    "e": (86.0, 74.5),
+    "s": (64.0, 91.0),
+    "w": (42.0, 74.5),
 }
 
-def _bolt_ring(cy, y_top, y_bot, y_side_off):
-    return [
-        (64.0 - 17.0, y_top),
-        (64.0 + 17.0, y_top),
-        (64.0 - 17.0, y_bot),
-        (64.0 + 17.0, y_bot),
-        (39.5, cy - y_side_off),
-        (39.5, cy + y_side_off),
-        (88.5, cy - y_side_off),
-        (88.5, cy + y_side_off),
-    ]
-
-BOLTS_SHARED = _bolt_ring(CY, 57.0, 92.0, 13.5)
+BOLTS_SHARED = [
+    (CX - 23.0, CY - 16.5),
+    (CX + 23.0, CY - 16.5),
+    (CX - 23.0, CY + 16.5),
+    (CX + 23.0, CY + 16.5),
+]
 
 
 # ---------------------------------------------------------------------------
@@ -249,10 +244,11 @@ def render_vault_layers(has_pit, ss=4, cx=CX, cy=CY, hx=HATCH_HX, hy=HATCH_HY, b
         cradle_t = np.clip(-d_cradle / (1.4 * scale_geom), 0.0, 1.0)
         z -= 0.70 * scale_geom * cradle_t
     else:
-        # GTU recessed center cradle floor (-1.05px step) + expansion seam groove
-        d_cradle = sd_rounded_rect(px, py, cx, cy, phx + 1.5 * scale_geom, phy + 1.5 * scale_geom, 2.5 * scale_geom)
-        cradle_t = np.clip(-d_cradle / (1.6 * scale_geom), 0.0, 1.0)
-        z -= 1.05 * scale_geom * cradle_t
+        # GTU faux-45-degree elliptical socket matching vanilla pipe-to-ground ground flange (51x37 px)
+        r_ell = np.hypot((px - cx) / (GTU_SOCKET_RX * scale_geom), (py - cy) / (GTU_SOCKET_RY * scale_geom))
+        d_socket = (r_ell - 1.0) * (22.0 * scale_geom)
+        socket_t = np.clip(-d_socket / (1.8 * scale_geom), 0.0, 1.0)
+        z -= 1.15 * scale_geom * socket_t
 
     # Triplanar-style noise sampling in world tile coords
     u = (px - cx) / TILE + 0.5
@@ -285,11 +281,10 @@ def render_vault_layers(has_pit, ss=4, cx=CX, cy=CY, hx=HATCH_HX, hy=HATCH_HY, b
         ao *= (1.0 - 0.38 * seam)
         ao *= np.where(d_cradle < 0.0, 0.90, 1.0)
     else:
-        # GTU central saddle AO shadow underneath pipe-to-ground + bolted recess seam
-        r_pipe_ao = np.hypot((px - cx) * 0.92, (py - cy) * 1.08)
-        ao *= np.clip(0.45 + 0.55 * (r_pipe_ao / (19.0 * scale_geom)), 0.45, 1.0)
-        seam = np.exp(-((np.abs(d_cradle) / (0.65 * scale_geom)) ** 2))
-        ao *= (1.0 - 0.34 * seam)
+        # GTU elliptical socket AO shadow underneath pipe-to-ground collar + recessed seat lip seam
+        ao *= np.clip(0.38 + 0.62 * r_ell, 0.38, 1.0)
+        seam = np.exp(-((np.abs(d_socket) / (0.65 * scale_geom)) ** 2))
+        ao *= (1.0 - 0.38 * seam)
     ao *= np.where(in_skirt, 0.46 + 0.25 * sk_t, 1.0)
 
     # Specular modulated by metal grit (matched to vanilla Factorio luminance range p5=24, p50=88, p95=205)
@@ -407,7 +402,6 @@ def render_vault_layers(has_pit, ss=4, cx=CX, cy=CY, hx=HATCH_HX, hy=HATCH_HY, b
     trim = np.zeros((res, res, 4), dtype=np.float32)
     ax = np.abs(px - cx)
     ay = np.abs(py - cy)
-    d_inner_corner = np.hypot(ax - (hx - ch * 1.1), ay - (hy - ch * 1.1))
     # 4 corner trim bars on the chamfered flats
     on_chamfer = ((ax + ay) > (hx + hy - ch * 1.48)) & ((ax + ay) < (hx + hy - ch * 0.98)) & (d_top < -0.9 * scale_geom)
     # Keep strictly away from bolts and arrow centers
@@ -417,7 +411,7 @@ def render_vault_layers(has_pit, ss=4, cx=CX, cy=CY, hx=HATCH_HX, hy=HATCH_HY, b
     trim[..., 2] = 225.0
     trim[..., 3] = np.clip(trim_mask * 240.0, 0.0, 240.0)
 
-    return {
+    out = {
         "shadow": shadow,
         "pit": pit_bg,
         "base": base_rgba,
@@ -425,6 +419,35 @@ def render_vault_layers(has_pit, ss=4, cx=CX, cy=CY, hx=HATCH_HX, hy=HATCH_HY, b
         "glass": glass,
         "trim": trim,
     }
+
+    if has_pit:
+        d_cov_outer = sd_rounded_rect(px, py, cx, cy, PIT_COVER_HX * scale_geom, PIT_COVER_HY * scale_geom, 2.5 * scale_geom)
+        d_cov_metal = np.maximum(d_cov_outer, -d_pit)
+        cov_cover = np.clip(0.5 - d_cov_metal * 1.15, 0.0, 1.0)
+        in_pit = np.clip(0.5 - d_pit * 1.15, 0.0, 1.0)
+
+        cov_base = base_rgba.copy()
+        cov_base[..., 3] = cov_cover * 255.0
+
+        cov_wear = wear.copy()
+        cov_wear[..., 3] = np.minimum(wear[..., 3], np.maximum(cov_cover, in_pit) * 255.0)
+
+        out["cover_base"] = cov_base
+        out["cover_wear"] = cov_wear
+    elif closed_hatch:
+        d_center = sd_rounded_rect(px, py, cx, cy, (phx + 1.5) * scale_geom, (phy + 1.5) * scale_geom, 2.5 * scale_geom)
+        cov_center = np.clip(0.5 - d_center * 1.15, 0.0, 1.0)
+
+        c_base = base_rgba.copy()
+        c_base[..., 3] = cov_center * 255.0
+
+        c_wear = wear.copy()
+        c_wear[..., 3] = np.minimum(wear[..., 3], cov_center * 255.0)
+
+        out["center_base"] = c_base
+        out["center_wear"] = c_wear
+
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -531,20 +554,14 @@ def render_chevron_pair(shapes, ss=4):
         d_top_all = np.minimum(d_top_all, d_t)
         d_bot_all = np.minimum(d_bot_all, d_shape)
 
-    # Frame housing (untinted dark cast-iron mounting socket + thin metallic rim)
+    # Tight crisp dark outline / drop-shadow around chevron icon (no chunky mounting box)
     frame = np.zeros((res, res, 4), dtype=np.float32)
-    d_socket = d_bot_all - 1.55
-    d_outer_lip = d_bot_all - 2.35
-    in_socket = np.clip(0.5 - d_socket * 1.35, 0.0, 1.0)
-    in_lip = np.clip(0.5 - d_outer_lip * 1.35, 0.0, 1.0)
-    # Dark socket interior with subtle outer bottom-right steel catchlight so bezel reads recessed
-    f_r = np.where(d_socket > 0.0, 82.0, 22.0)
-    f_g = np.where(d_socket > 0.0, 80.0, 21.0)
-    f_b = np.where(d_socket > 0.0, 74.0, 19.0)
-    frame[..., 0] = f_r
-    frame[..., 1] = f_g
-    frame[..., 2] = f_b
-    frame[..., 3] = in_lip * 242.0
+    d_outline = d_bot_all - 1.15
+    in_outline = np.clip(0.5 - d_outline * 1.35, 0.0, 1.0)
+    frame[..., 0] = 18.0
+    frame[..., 1] = 17.0
+    frame[..., 2] = 15.0
+    frame[..., 3] = in_outline * 235.0
 
     # Fill chevron (neutral bright top face + darkened 3D south thickness wall so tint stays vivid)
     in_top = np.clip(0.5 - d_top_all * 1.35, 0.0, 1.0)
@@ -696,7 +713,14 @@ def gen_all_entities():
 
     for orient in ("ns", "ew"):
         save_downsampled(render_valve_gate(orient, ss=ss), ENTITY_DIR / f"valve-gate-{orient}.png", target)
-    print(f"  arrows, flow, & valve layers done ({time.time() - t0:.2f}s)")
+
+    # 6. Inner pit cover layers (`pit-cover-{base,wear}`) & closed UTU center panel (`utu-closed-center-{base,wear}`)
+    save_downsampled(hp["cover_base"], ENTITY_DIR / "pit-cover-base.png", target)
+    save_downsampled(hp["cover_wear"], ENTITY_DIR / "pit-cover-wear.png", target)
+    save_downsampled(cp["center_base"], ENTITY_DIR / "utu-closed-center-base.png", target)
+    save_downsampled(cp["center_wear"], ENTITY_DIR / "utu-closed-center-wear.png", target)
+
+    print(f"  arrows, flow, valve, & pit-cover layers done ({time.time() - t0:.2f}s)")
 
 
 # ---------------------------------------------------------------------------
@@ -893,9 +917,10 @@ def gen_tech_icon():
         rim = im.resize((nw, nh), Image.Resampling.LANCZOS)
         dst.alpha_composite(rim, (int(round(cx - nw / 2)), int(round(cy - nh / 2))))
 
-    paste_scaled(base_out, g_base, 64, 118)
-    paste_scaled(wear_out, g_sh, 64, 118)
-    paste_scaled(wear_out, g_wear, 64, 118)
+    gtu_cy = 118 + round(3.5 * 1.45)
+    paste_scaled(base_out, g_base, 64, gtu_cy)
+    paste_scaled(wear_out, g_sh, 64, gtu_cy)
+    paste_scaled(wear_out, g_wear, 64, gtu_cy)
     if ptg_r.exists():
         paste_scaled(wear_out, Image.open(ptg_r).convert("RGBA"), 64, 118)
 
@@ -911,8 +936,8 @@ def gen_tech_icon():
 
     # Arrows on GTU (E pointing toward UTU) and UTU (N, E, S, W) + dashed link at plate CY y=74.5 (~133)
     for d in ("e",):
-        paste_scaled(wear_out, Image.open(ENTITY_DIR / f"arrow-frame-{d}.png").convert("RGBA"), 64, 118)
-        paste_scaled(arr_out,  Image.open(ENTITY_DIR / f"arrow-{d}.png").convert("RGBA"), 64, 118)
+        paste_scaled(wear_out, Image.open(ENTITY_DIR / f"arrow-frame-{d}.png").convert("RGBA"), 64, gtu_cy)
+        paste_scaled(arr_out,  Image.open(ENTITY_DIR / f"arrow-{d}.png").convert("RGBA"), 64, gtu_cy)
     for d in ("n", "e", "s", "w"):
         paste_scaled(wear_out, Image.open(ENTITY_DIR / f"arrow-frame-{d}.png").convert("RGBA"), 192, 118)
         paste_scaled(arr_out,  Image.open(ENTITY_DIR / f"arrow-{d}.png").convert("RGBA"), 192, 118)

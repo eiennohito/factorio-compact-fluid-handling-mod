@@ -77,6 +77,15 @@ M.DIR_VECTOR = {
   [D.west]  = { x = -1, y = 0  },
 }
 
+-- Per-direction GTU ground-plate shift (in tiles) to center the faux-45-degree socket
+-- under vanilla/modded pipe-to-ground ground flanges.
+M.GTU_PLATE_SHIFT = {
+  [D.north] = { 0, -4.0 / 64 },
+  [D.east]  = { 0,  3.5 / 64 },
+  [D.south] = { 0,  2.5 / 64 },
+  [D.west]  = { 0,  3.5 / 64 },
+}
+
 function M.opposite_dir(dir)
   if dir == D.north then return D.south end
   if dir == D.east  then return D.west  end
