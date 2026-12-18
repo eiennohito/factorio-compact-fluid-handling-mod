@@ -1,7 +1,7 @@
 -- Startup mod settings for Compact Fluid Handling.
 
 local compat = require("compat.init")
-local active_pack = compat.get_active_pack()
+local active_pack, pack_config = compat.get_active()
 
 local mod_settings = {}
 
@@ -17,7 +17,7 @@ if active_pack.features and active_pack.features.has_ug_valve then
   })
 end
 
-if not (active_pack.features and active_pack.features.native_pipe_tier_isolation) then
+if not compat.is_native_pipe_tier_isolated(active_pack, pack_config) then
   table.insert(mod_settings, {
     type = "bool-setting",
     name = "cfh-isolate-pipe-tiers",

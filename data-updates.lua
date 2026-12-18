@@ -16,9 +16,41 @@ local function add_recipe_unlock(tech_name, recipe_name)
   table.insert(tech.effects, { type = "unlock-recipe", recipe = recipe_name })
 end
 
--- Sync connector fluid_box extent & resistances from source_pipe for every tier.
+local function extract_ug_collision_mask(src_ptg)
+  if src_ptg and src_ptg.fluid_box and src_ptg.fluid_box.pipe_connections then
+    for _, pc in ipairs(src_ptg.fluid_box.pipe_connections) do
+      if pc.connection_type == "underground" and pc.underground_collision_mask then
+        return util.table.deepcopy(pc.underground_collision_mask)
+      end
+    end
+  end
+  if mods and mods["space-age"] then
+    local vanilla_ptg = data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"]["pipe-to-ground"]
+    if vanilla_ptg and vanilla_ptg.fluid_box and vanilla_ptg.fluid_box.pipe_connections then
+      for _, pc in ipairs(vanilla_ptg.fluid_box.pipe_connections) do
+        if pc.connection_type == "underground" and pc.underground_collision_mask then
+          return util.table.deepcopy(pc.underground_collision_mask)
+        end
+      end
+    end
+  end
+  return nil
+end
+
+local function apply_ug_collision_mask(fb, mask)
+  if not (fb and fb.pipe_connections and mask) then return end
+  for _, pc in ipairs(fb.pipe_connections) do
+    if pc.connection_type == "underground" then
+      pc.underground_collision_mask = util.table.deepcopy(mask)
+    end
+  end
+end
+
+-- Sync connector fluid_box extent, resistances, underground collision mask, and frozen covers from source_pipe for every tier.
 for _, tier in ipairs(shared.TIERS) do
   local src = data.raw["pipe-to-ground"][tier.source_pipe]
+  local ug_coll_mask = extract_ug_collision_mask(src)
+  local covers_frozen = src and src.fluid_box and src.fluid_box.pipe_covers_frozen or nil
   if src and src.fluid_box then
     local src_extent = src.fluid_box.max_pipeline_extent
     local src_volume = (tier.owns_source_pipes and src.fluid_box.volume) or tier.volume
@@ -43,6 +75,10 @@ for _, tier in ipairs(shared.TIERS) do
             if src_extent then
               fb.max_pipeline_extent = src_extent
             end
+            if kind == "gtu" and covers_frozen and fb.pipe_covers then
+              fb.pipe_covers_frozen = util.table.deepcopy(covers_frozen)
+            end
+            apply_ug_collision_mask(fb, ug_coll_mask)
           end
           if src_res then
             proto.resistances = util.table.deepcopy(src_res)
@@ -58,19 +94,56 @@ for _, tier in ipairs(shared.TIERS) do
   end
 end
 
-if shared.VALVE and shared.VALVE.unlock_in_tech then
-  add_recipe_unlock(shared.VALVE.unlock_in_tech, shared.VALVE.name)
+if shared.VALVE then
+  local vcfg = shared.VALVE
+  local v_tier = shared.TIER_MAP[vcfg.tier_id]
+  local v_src_ptg = v_tier and data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][v_tier.source_pipe] or nil
+  local v_ug_mask = extract_ug_collision_mask(v_src_ptg)
+  if v_ug_mask then
+    local v_auto = data.raw["storage-tank"] and data.raw["storage-tank"][vcfg.name .. "-auto"]
+    if v_auto then
+      apply_ug_collision_mask(v_auto.fluid_box, v_ug_mask)
+    end
+    for _, v in ipairs(shared.flow_control_variants(vcfg)) do
+      local ve = data.raw.valve and data.raw.valve[v.name]
+      if ve then
+        apply_ug_collision_mask(ve.fluid_box, v_ug_mask)
+      end
+    end
+  end
+  if vcfg.unlock_in_tech then
+    add_recipe_unlock(vcfg.unlock_in_tech, vcfg.name)
+  end
 end
 
 for _, pcfg in ipairs(shared.PUMPS) do
+  local p_tier = shared.TIER_MAP[pcfg.tier_id]
+  local p_src_ptg = (pcfg.sync_extent_pipe and data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][pcfg.sync_extent_pipe])
+    or (p_tier and data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][p_tier.source_pipe])
+    or nil
+  local p_ug_mask = extract_ug_collision_mask(p_src_ptg)
+  local pump_names = { pcfg.name .. "-auto" }
+  for _, v in ipairs(shared.flow_control_variants(pcfg)) do
+    table.insert(pump_names, v.name)
+    table.insert(pump_names, v.cv_name)
+    if v.gauge_base then
+      table.insert(pump_names, v.gauge_base .. "-input")
+      table.insert(pump_names, v.gauge_base .. "-output")
+    end
+  end
+
+  if p_ug_mask then
+    for _, pname in ipairs(pump_names) do
+      local p = (data.raw.pump and data.raw.pump[pname]) or (data.raw["storage-tank"] and data.raw["storage-tank"][pname])
+      if p and p.fluid_box then
+        apply_ug_collision_mask(p.fluid_box, p_ug_mask)
+      end
+    end
+  end
+
   if pcfg.sync_from_source and pcfg.source_pump then
     local s = data.raw.pump and data.raw.pump[pcfg.source_pump]
     local ug = pcfg.sync_extent_pipe and data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][pcfg.sync_extent_pipe] or nil
-    local pump_names = { pcfg.name .. "-auto" }
-    for _, v in ipairs(shared.flow_control_variants(pcfg)) do
-      table.insert(pump_names, v.name)
-      table.insert(pump_names, v.cv_name)
-    end
     for _, pname in ipairs(pump_names) do
       local p = (data.raw.pump and data.raw.pump[pname]) or (data.raw["storage-tank"] and data.raw["storage-tank"][pname])
       if p and s then
@@ -92,7 +165,7 @@ for _, pcfg in ipairs(shared.PUMPS) do
           if ext then
             p.fluid_box.max_pipeline_extent = ext
           end
-          if s.fluid_box and s.fluid_box.volume then
+          if s.fluid_box and s.fluid_box.volume and not pname:match("^cfh%-ug%-pump%-gauge%-") then
             p.fluid_box.volume = s.fluid_box.volume
           end
         end

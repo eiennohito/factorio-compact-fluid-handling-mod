@@ -83,6 +83,7 @@ function M.normalize_config(pack, raw_cfg, _env)
     kit_extra_items = raw_defaults.kit_extra_items and copy_table(raw_defaults.kit_extra_items) or {},
     patch_non_pipe_entities = (raw_defaults.patch_non_pipe_entities ~= false),
     cross_tier_categories = raw_defaults.cross_tier_categories and shallow_copy_array(raw_defaults.cross_tier_categories) or nil,
+    native_pipe_tier_isolation = raw_defaults.native_pipe_tier_isolation,
   }
 
   local raw_tiers = raw_cfg.tiers or {}
@@ -196,6 +197,13 @@ end
 local cached_pack = nil
 local cached_config = nil
 local cached_env = nil
+
+function M.is_native_pipe_tier_isolated(pack, config)
+  if config and config.defaults and config.defaults.native_pipe_tier_isolation ~= nil then
+    return config.defaults.native_pipe_tier_isolation == true
+  end
+  return (pack and pack.features and pack.features.native_pipe_tier_isolation == true)
+end
 
 function M.get_active_pack()
   local env = M.detect_env()

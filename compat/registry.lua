@@ -5,5 +5,10 @@
 
 return {
   require("compat.packs.nullius"),
+  require("compat.packs.ultracube"),
+  require("compat.packs.pyanodons"),
+  require("compat.packs.space_exploration"),
+  require("compat.packs.krastorio2"),
+  require("compat.packs.bobs_angels"),
   require("compat.packs.vanilla"),
 }

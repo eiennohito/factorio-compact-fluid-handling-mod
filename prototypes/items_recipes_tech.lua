@@ -25,6 +25,9 @@ local function build_recipe(name, rspec)
   if rspec.order then
     r.order = rspec.order
   end
+  if rspec.subgroup then
+    r.subgroup = rspec.subgroup
+  end
   if rspec.surface_conditions then
     r.surface_conditions = util.table.deepcopy(rspec.surface_conditions)
   end
@@ -119,6 +122,9 @@ for idx, tier in ipairs(shared.TIERS) do
     end
     if tspec.research_trigger then
       tech_proto.research_trigger = util.table.deepcopy(tspec.research_trigger)
+    end
+    if tspec.enabled ~= nil then
+      tech_proto.enabled = tspec.enabled
     end
     table.insert(techs, tech_proto)
   end

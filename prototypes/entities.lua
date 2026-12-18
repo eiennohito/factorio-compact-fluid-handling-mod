@@ -7,6 +7,12 @@ local D = defines.direction
 local DIR_LIST = { D.north, D.east, D.south, D.west }
 local BIT_FOR_DIR = { [D.north] = 1, [D.east] = 2, [D.south] = 4, [D.west] = 8 }
 local CFH_ICON_DRAW_SPEC = { scale = 0.36, shift = { 0, 10.5 / 64 } }
+local HAS_SE = (mods and mods["space-exploration"] ~= nil)
+local HIDDEN_ORDER_PREFIX = (shared.PACK_CONFIG.defaults.guide_order_prefix == "cube") and "cube-" or ""
+
+local function hidden_order(str)
+  return HIDDEN_ORDER_PREFIX .. str
+end
 
 data:extend({
   {
@@ -91,11 +97,15 @@ local function make_guide_entity(gname, base_ptg, reach, volume, order_str, guid
   guide.pictures = nil
   guide.visualization = nil
   guide.disabled_visualization = nil
+  guide.underground_sprite = nil
   guide.frozen_patch = nil
   guide.draw_fluid_icon_override = false
   guide.circuit_connector = nil
   guide.circuit_wire_max_distance = 0
   guide.created_smoke = nil
+  if HAS_SE then
+    guide.se_allow_in_space = true
+  end
   guide.fluid_box = {
     volume = volume or 100,
     pipe_connections = build_pipe_connections("utu", 1, reach, guide_cat or "cfh-guide"),
@@ -151,6 +161,7 @@ local function make_cursor_tank(base_tank, base_ptg, tier, kind, local_mask, ug_
   t.open_sound = nil
   t.close_sound = nil
   t.water_reflection = nil
+  t.frozen_patch = nil
   t.fluid_box = {
     volume = tier.volume,
     pipe_covers = (kind == "gtu") and (base_ptg.fluid_box and base_ptg.fluid_box.pipe_covers or nil) or nil,
@@ -171,7 +182,7 @@ end
 local function make_chiral_gtu_furnace(base_ptg, tier, mask, reach, icons, ug_cat, tier_cat, name, cost, user_item)
   local covers = base_ptg.fluid_box and base_ptg.fluid_box.pipe_covers
   local auto_name = shared.auto_name(tier.id, "gtu")
-  return {
+  local f = {
     type = "furnace",
     name = name,
     icons = util.table.deepcopy(icons),
@@ -227,6 +238,10 @@ local function make_chiral_gtu_furnace(base_ptg, tier, mask, reach, icons, ug_ca
       },
     },
   }
+  if HAS_SE and tier.se_allow_in_space == true then
+    f.se_allow_in_space = true
+  end
+  return f
 end
 
 local function make_connector_variants(tier, next_tier)
@@ -275,6 +290,9 @@ local function make_connector_variants(tier, next_tier)
       e.placeable_by = { { item = user_item, count = 1 } }
       e.collision_box = { { -0.29, -0.29 }, { 0.29, 0.29 } }
       e.selection_box = { { -0.5, -0.5 }, { 0.5, 0.5 } }
+      if HAS_SE and tier.se_allow_in_space == true then
+        e.se_allow_in_space = true
+      end
       table.insert(entities, e)
     end
 
@@ -303,7 +321,7 @@ local function make_connector_variants(tier, next_tier)
       real.factoriopedia_alternative = auto_name
       real.deconstruction_alternative = auto_name
       real.subgroup = "other"
-      real.order = string.format("cfh-%s-%s-m%02d", tier.id, (kind == "utu") and "a-utu" or "b-gtu", mask)
+      real.order = hidden_order(string.format("cfh-%s-%s-m%02d", tier.id, (kind == "utu") and "a-utu" or "b-gtu", mask))
       real.collision_box = { { -0.29, -0.29 }, { 0.29, 0.29 } }
       real.selection_box = { { -0.5, -0.5 }, { 0.5, 0.5 } }
       real.integration_patch_render_layer = "floor"
@@ -311,6 +329,13 @@ local function make_connector_variants(tier, next_tier)
       real.pictures = sprites.make_connector_top_pictures(tier, kind, mask, base_ptg and base_ptg.pictures)
       real.visualization = nil
       real.disabled_visualization = nil
+      real.underground_sprite = nil
+      if kind == "utu" then
+        real.frozen_patch = nil
+      end
+      if HAS_SE and tier.se_allow_in_space == true then
+        real.se_allow_in_space = true
+      end
       real.draw_fluid_icon_override = true
       real.minable = { mining_time = 0.2, result = user_item, count = cost }
       real.placeable_by = { { item = user_item, count = cost } }
@@ -337,12 +362,12 @@ local function make_connector_variants(tier, next_tier)
       -- and Blueprint proxy entity (furnace with use_mirroring for chiral GTUs).
       if kind == "gtu" and shared.is_chiral_gtu_mask(mask) then
         local prev = make_chiral_gtu_furnace(base_ptg, tier, mask, reach, icons, guide_cat, tier_cat, pname, cost, user_item)
-        prev.order = string.format("cfh-z-prev-%s-%s-m%02d", tier.id, kind, mask)
+        prev.order = hidden_order(string.format("cfh-z-prev-%s-%s-m%02d", tier.id, kind, mask))
         table.insert(entities, prev)
 
         local bp_name = shared.bp_entity_name(tier.id, mask)
         local bp_ent = make_chiral_gtu_furnace(base_ptg, tier, mask, reach, icons, tier_cat, tier_cat, bp_name, cost, user_item)
-        bp_ent.order = string.format("cfh-z-bp-%s-gtu-m%02d", tier.id, mask)
+        bp_ent.order = hidden_order(string.format("cfh-z-bp-%s-gtu-m%02d", tier.id, mask))
         table.insert(entities, bp_ent)
       else
         local prev = make_cursor_tank(base_tank, base_ptg, tier, kind, mask, mask, reach, icons, guide_cat, tier_cat)
@@ -356,9 +381,12 @@ local function make_connector_variants(tier, next_tier)
         prev.factoriopedia_alternative = auto_name
         prev.deconstruction_alternative = auto_name
         prev.subgroup = "other"
-        prev.order = string.format("cfh-z-prev-%s-%s-m%02d", tier.id, kind, mask)
+        prev.order = hidden_order(string.format("cfh-z-prev-%s-%s-m%02d", tier.id, kind, mask))
         prev.placeable_by = { { item = user_item, count = cost } }
         prev.minable = { mining_time = 0.2, result = user_item, count = cost }
+        if HAS_SE and tier.se_allow_in_space == true then
+          prev.se_allow_in_space = true
+        end
         table.insert(entities, prev)
       end
 
@@ -372,7 +400,7 @@ local function make_connector_variants(tier, next_tier)
         hidden_in_factoriopedia = true,
         flags = { "only-in-cursor", "not-stackable", "spawnable" },
         subgroup = "other",
-        order = string.format("cfh-z-cur-%s-%s-m%02d", tier.id, kind, mask),
+        order = hidden_order(string.format("cfh-z-cur-%s-%s-m%02d", tier.id, kind, mask)),
         place_result = pname,
         stack_size = 1,
       }
@@ -522,6 +550,9 @@ local function create_hidden_pump_gauge(gauge_name, is_input, reach, order_str, 
     pipe_connections = pipe_conns,
     max_pipeline_extent = 1000000,
   }
+  if HAS_SE then
+    base_tank.se_allow_in_space = true
+  end
   if order_str then
     base_tank.order = order_str
   end
@@ -543,7 +574,7 @@ local function make_flow_control_cursor_tank(opts)
   base_tank.factoriopedia_alternative = opts.real_name
   base_tank.deconstruction_alternative = opts.real_name
   base_tank.subgroup = "other"
-  base_tank.order = "cfh-z-auto-" .. opts.real_name
+  base_tank.order = hidden_order("cfh-z-auto-" .. opts.real_name)
   base_tank.minable = { mining_time = 0.2, result = opts.real_name, count = 1 }
   base_tank.placeable_by = { { item = opts.real_name, count = 1 } }
   base_tank.max_health = opts.max_health
@@ -567,6 +598,10 @@ local function make_flow_control_cursor_tank(opts)
   base_tank.open_sound = nil
   base_tank.close_sound = nil
   base_tank.water_reflection = nil
+  base_tank.frozen_patch = nil
+  if HAS_SE and opts.se_allow_in_space == true then
+    base_tank.se_allow_in_space = true
+  end
   base_tank.fluid_box = {
     volume = opts.volume or 200,
     pipe_connections = build_pipe_connections("utu", 5, opts.distance, opts.guide_cat or "cfh-guide"),
@@ -606,9 +641,13 @@ local function make_ug_pump(cfg)
     p.fluid_animation = nil
     p.glass_pictures = nil
     p.wagon_connection_graphics = nil
+    p.frozen_patch = nil
     p.circuit_wire_max_distance = default_circuit_wire_max_distance
     p.subgroup = nil
     p.order = nil
+    if HAS_SE and cfg.se_allow_in_space == true then
+      p.se_allow_in_space = true
+    end
     return p
   end
 
@@ -643,6 +682,7 @@ local function make_ug_pump(cfg)
     guide_cat = guide_cat,
     picture = sprites.make_pump_pictures(cfg.plate_tint, cfg.trim_tint),
     order = cfg.entity_order,
+    se_allow_in_space = cfg.se_allow_in_space,
   })
 
   local to_extend = { p_auto }
@@ -685,7 +725,7 @@ local function make_ug_pump(cfg)
       p.factoriopedia_alternative = cfg.name
       p.deconstruction_alternative = cfg.name
       p.subgroup = "other"
-      p.order = "cfh-z-var-" .. v.name
+      p.order = hidden_order("cfh-z-var-" .. v.name)
     end
     table.insert(to_extend, p)
 
@@ -697,7 +737,7 @@ local function make_ug_pump(cfg)
       p_cv.factoriopedia_alternative = cfg.name
       p_cv.deconstruction_alternative = cfg.name
       p_cv.subgroup = "other"
-      p_cv.order = "cfh-z-cv-" .. v.cv_name
+      p_cv.order = hidden_order("cfh-z-cv-" .. v.cv_name)
       p_cv.next_upgrade = nil
       p_cv.additional_pastable_entities = pastable_others(v.cv_name)
       p_cv.fluid_box = {
@@ -749,6 +789,7 @@ if shared.VALVE then
     guide_cat = valve_guide_cat,
     picture = util.table.deepcopy(valve_anims),
     order = vcfg.entity_order,
+    se_allow_in_space = vcfg.se_allow_in_space,
   })
 
   local to_extend = { valve_auto }
@@ -801,6 +842,9 @@ if shared.VALVE then
         pipe_connections = { valve_pc_in, valve_pc_out },
       },
     }
+    if HAS_SE and vcfg.se_allow_in_space == true then
+      valve.se_allow_in_space = true
+    end
     if not v.is_canonical then
       valve.flags = { "placeable-neutral", "player-creation", "not-in-made-in", "not-upgradable" }
       valve.hidden = true
@@ -808,7 +852,7 @@ if shared.VALVE then
       valve.factoriopedia_alternative = vcfg.name
       valve.deconstruction_alternative = vcfg.name
       valve.subgroup = "other"
-      valve.order = "cfh-z-var-" .. v.name
+      valve.order = hidden_order("cfh-z-var-" .. v.name)
     end
     table.insert(to_extend, valve)
   end

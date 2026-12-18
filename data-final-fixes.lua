@@ -70,16 +70,22 @@ end
 for _, tier in ipairs(shared.TIERS) do
   local src_ptg = data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][tier.source_pipe]
   local covers = src_ptg and src_ptg.fluid_box and src_ptg.fluid_box.pipe_covers
+  local covers_frozen = src_ptg and src_ptg.fluid_box and src_ptg.fluid_box.pipe_covers_frozen
   local src_pics = src_ptg and src_ptg.pictures
   local reg_pipe_name = tier.regular_pipe_entity or tier.regular_pipe_item
   local src_pipe = reg_pipe_name and data.raw.pipe and data.raw.pipe[reg_pipe_name]
   local src_pipe_pics = src_pipe and src_pipe.pictures
 
-  if covers or src_pics or src_pipe_pics then
+  if covers or covers_frozen or src_pics or src_pipe_pics then
     local gtu_auto = data.raw["storage-tank"] and data.raw["storage-tank"][shared.auto_name(tier.id, "gtu")]
     if gtu_auto then
-      if covers and gtu_auto.fluid_box then
-        gtu_auto.fluid_box.pipe_covers = util.table.deepcopy(covers)
+      if gtu_auto.fluid_box then
+        if covers then
+          gtu_auto.fluid_box.pipe_covers = util.table.deepcopy(covers)
+        end
+        if covers_frozen then
+          gtu_auto.fluid_box.pipe_covers_frozen = util.table.deepcopy(covers_frozen)
+        end
       end
       if src_pics and gtu_auto.pictures then
         gtu_auto.pictures.picture = sprites.make_connector_pictures(tier, "gtu", shared.DEFAULT_GTU_LOCAL_MASK, src_pics, src_pipe_pics)
@@ -94,8 +100,13 @@ for _, tier in ipairs(shared.TIERS) do
     for mask = 0, 15 do
       local gtu_real = data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][shared.entity_name(tier.id, "gtu", mask)]
       if gtu_real then
-        if covers and gtu_real.fluid_box then
-          gtu_real.fluid_box.pipe_covers = util.table.deepcopy(covers)
+        if gtu_real.fluid_box then
+          if covers then
+            gtu_real.fluid_box.pipe_covers = util.table.deepcopy(covers)
+          end
+          if covers_frozen then
+            gtu_real.fluid_box.pipe_covers_frozen = util.table.deepcopy(covers_frozen)
+          end
         end
         if src_pics then
           gtu_real.integration_patch_render_layer = "floor"
@@ -105,8 +116,13 @@ for _, tier in ipairs(shared.TIERS) do
       end
       local gtu_prev = data.raw["storage-tank"] and data.raw["storage-tank"][shared.preview_name(tier.id, "gtu", mask)]
       if gtu_prev then
-        if covers and gtu_prev.fluid_box then
-          gtu_prev.fluid_box.pipe_covers = util.table.deepcopy(covers)
+        if gtu_prev.fluid_box then
+          if covers then
+            gtu_prev.fluid_box.pipe_covers = util.table.deepcopy(covers)
+          end
+          if covers_frozen then
+            gtu_prev.fluid_box.pipe_covers_frozen = util.table.deepcopy(covers_frozen)
+          end
         end
         if src_pics and gtu_prev.pictures then
           gtu_prev.pictures.picture = sprites.make_connector_pictures(tier, "gtu", mask, src_pics, src_pipe_pics)
@@ -114,8 +130,13 @@ for _, tier in ipairs(shared.TIERS) do
       end
       local gtu_prev_f = data.raw.furnace and data.raw.furnace[shared.preview_name(tier.id, "gtu", mask)]
       if gtu_prev_f then
-        if covers and gtu_prev_f.fluid_boxes and gtu_prev_f.fluid_boxes[1] then
-          gtu_prev_f.fluid_boxes[1].pipe_covers = util.table.deepcopy(covers)
+        if gtu_prev_f.fluid_boxes and gtu_prev_f.fluid_boxes[1] then
+          if covers then
+            gtu_prev_f.fluid_boxes[1].pipe_covers = util.table.deepcopy(covers)
+          end
+          if covers_frozen then
+            gtu_prev_f.fluid_boxes[1].pipe_covers_frozen = util.table.deepcopy(covers_frozen)
+          end
         end
         if src_pics then
           if gtu_prev_f.graphics_set then
@@ -129,8 +150,13 @@ for _, tier in ipairs(shared.TIERS) do
       if shared.is_chiral_gtu_mask(mask) then
         local gtu_bp = data.raw.furnace and data.raw.furnace[shared.bp_entity_name(tier.id, mask)]
         if gtu_bp then
-          if covers and gtu_bp.fluid_boxes and gtu_bp.fluid_boxes[1] then
-            gtu_bp.fluid_boxes[1].pipe_covers = util.table.deepcopy(covers)
+          if gtu_bp.fluid_boxes and gtu_bp.fluid_boxes[1] then
+            if covers then
+              gtu_bp.fluid_boxes[1].pipe_covers = util.table.deepcopy(covers)
+            end
+            if covers_frozen then
+              gtu_bp.fluid_boxes[1].pipe_covers_frozen = util.table.deepcopy(covers_frozen)
+            end
           end
           if src_pics then
             if gtu_bp.graphics_set then
@@ -218,15 +244,19 @@ if mods["reskins-framework"] then
     }
   end
 
-  local function resolve_tier_number(src_pipe_name, default_tier)
-    local src = src_pipe_name and data.raw.pipe and data.raw.pipe[src_pipe_name]
+  local function resolve_tier_number(ref_name, default_tier, prog_tier)
+    local src = ref_name and (
+      (data.raw.pipe and data.raw.pipe[ref_name])
+      or (data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][ref_name])
+      or (data.raw.pump and data.raw.pump[ref_name])
+    ) or nil
     if src and type(src.icons) == "table" and #src.icons > 0 then
       local ok, t = pcall(rf_tiers.get_tier_from_icons, src.icons)
       if ok and type(t) == "number" and t >= 0 then
         return t
       end
     end
-    return rf_tiers.get_tier({ tier = default_tier, prog_tier = default_tier })
+    return rf_tiers.get_tier({ tier = default_tier, prog_tier = prog_tier or default_tier })
   end
 
   local function maybe_label_icons(icons, reskins_tier, is_pipe)
@@ -241,7 +271,7 @@ if mods["reskins-framework"] then
     local spec = tier.reskin
     if spec and ((not spec.required_mod) or mods[spec.required_mod]) then
       local ref_pipe = spec.ref_pipe or tier.regular_pipe_entity or tier.regular_pipe_item
-      local reskins_tier = resolve_tier_number(ref_pipe, spec.default_tier)
+      local reskins_tier = resolve_tier_number(ref_pipe, spec.default_tier, spec.prog_tier)
       local trim_tint = normalize_color(rf_tiers.get_tint(reskins_tier))
       local plate_tint = spec.plate_tint or tier.plate_tint
       local arrow_tint = brighten_color(trim_tint, spec.arrow_boost or 0.30)
@@ -334,7 +364,7 @@ if mods["reskins-framework"] then
   for _, pcfg in ipairs(shared.PUMPS) do
     local rspec = pcfg.reskin
     if rspec and ((not rspec.required_mod) or mods[rspec.required_mod]) then
-      local ptier = resolve_tier_number(rspec.ref_pipe, rspec.default_tier)
+      local ptier = resolve_tier_number(rspec.ref_pipe, rspec.default_tier, rspec.prog_tier)
       local ptrim = normalize_color(rf_tiers.get_tint(ptier))
       local plate_tint = rspec.plate_tint or pcfg.plate_tint
       final_pump_trims[pcfg.id] = util.table.deepcopy(ptrim)
@@ -514,6 +544,216 @@ if shared.ISOLATE_PIPE_TIERS then
             end
           end
         end
+      end
+    end
+  end
+end
+
+-- =========================================================================
+-- Space Age / Aquilo heating_energy scaling & underground collision re-sync
+-- =========================================================================
+
+do
+  local function parse_energy_kw(val)
+    if type(val) == "number" then
+      return val / 1000
+    end
+    if type(val) ~= "string" then
+      return nil
+    end
+    local num, unit = val:match("^%s*([%d%.]+)%s*([kKmMgG]?[wW])%s*$")
+    if not num then return nil end
+    local n = tonumber(num)
+    if not n then return nil end
+    local u = unit:lower()
+    if u == "w" then return n / 1000 end
+    if u == "kw" then return n end
+    if u == "mw" then return n * 1000 end
+    if u == "gw" then return n * 1000000 end
+    return nil
+  end
+
+  local function round_up_10(n)
+    return math.ceil(n / 10) * 10
+  end
+
+  local function extract_ug_reach(ptg)
+    if ptg and ptg.fluid_box and ptg.fluid_box.pipe_connections then
+      for _, pc in ipairs(ptg.fluid_box.pipe_connections) do
+        if pc.connection_type == "underground" and pc.max_underground_distance then
+          return pc.max_underground_distance
+        end
+      end
+    end
+    return 10
+  end
+
+  local function extract_ug_collision_mask(ptg)
+    if ptg and ptg.fluid_box and ptg.fluid_box.pipe_connections then
+      for _, pc in ipairs(ptg.fluid_box.pipe_connections) do
+        if pc.connection_type == "underground" and pc.underground_collision_mask then
+          return util.table.deepcopy(pc.underground_collision_mask)
+        end
+      end
+    end
+    if mods and mods["space-age"] then
+      local vptg = data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"]["pipe-to-ground"]
+      if vptg and vptg.fluid_box and vptg.fluid_box.pipe_connections then
+        for _, pc in ipairs(vptg.fluid_box.pipe_connections) do
+          if pc.connection_type == "underground" and pc.underground_collision_mask then
+            return util.table.deepcopy(pc.underground_collision_mask)
+          end
+        end
+      end
+    end
+    return nil
+  end
+
+  local function apply_ug_coll(fb, mask)
+    if not (fb and fb.pipe_connections and mask) then return end
+    for _, pc in ipairs(fb.pipe_connections) do
+      if pc.connection_type == "underground" then
+        pc.underground_collision_mask = util.table.deepcopy(mask)
+      end
+    end
+  end
+
+  local vanilla_ptg = data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"]["pipe-to-ground"]
+  local vanilla_kw = parse_energy_kw(vanilla_ptg and vanilla_ptg.heating_energy)
+  local vanilla_reach = extract_ug_reach(vanilla_ptg)
+  local tier_per_port_kw = {}
+
+  for _, tier in ipairs(shared.TIERS) do
+    local src_ptg = (data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][tier.source_pipe]) or vanilla_ptg
+    local ug_coll = extract_ug_collision_mask(src_ptg)
+    local src_kw = parse_energy_kw(src_ptg and src_ptg.heating_energy) or (mods and mods["space-age"] and vanilla_kw) or nil
+    local src_reach = extract_ug_reach(src_ptg)
+
+    for _, kind in ipairs({ "gtu", "utu" }) do
+      local reach = shared.tier_distance(tier.id, kind)
+      local auto_ent = data.raw["storage-tank"] and data.raw["storage-tank"][shared.auto_name(tier.id, kind)]
+      if auto_ent then
+        auto_ent.heating_energy = nil
+        apply_ug_coll(auto_ent.fluid_box, ug_coll)
+      end
+
+      for mask = 0, 15 do
+        local real = data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][shared.entity_name(tier.id, kind, mask)]
+        if real then
+          apply_ug_coll(real.fluid_box, ug_coll)
+          if src_kw and src_kw > 0 then
+            local per_port_kw = src_kw * math.max(1, reach / math.max(1, src_reach))
+            if vanilla_kw and vanilla_kw > 0 then
+              per_port_kw = math.max(per_port_kw, vanilla_kw * math.max(1, reach / math.max(1, vanilla_reach)))
+            end
+            local ports = math.max(1, shared.mask_popcount(mask))
+            real.heating_energy = tostring(round_up_10(per_port_kw * ports)) .. "kW"
+          end
+        end
+
+        local pname = shared.preview_name(tier.id, kind, mask)
+        local prev_t = data.raw["storage-tank"] and data.raw["storage-tank"][pname]
+        if prev_t then
+          prev_t.heating_energy = nil
+          apply_ug_coll(prev_t.fluid_box, ug_coll)
+        end
+        local prev_f = data.raw.furnace and data.raw.furnace[pname]
+        if prev_f then
+          prev_f.heating_energy = nil
+          if prev_f.fluid_boxes and prev_f.fluid_boxes[1] then
+            apply_ug_coll(prev_f.fluid_boxes[1], ug_coll)
+          end
+        end
+
+        if kind == "gtu" and shared.is_chiral_gtu_mask(mask) then
+          local bp_ent = data.raw.furnace and data.raw.furnace[shared.bp_entity_name(tier.id, mask)]
+          if bp_ent then
+            bp_ent.heating_energy = nil
+            if bp_ent.fluid_boxes and bp_ent.fluid_boxes[1] then
+              apply_ug_coll(bp_ent.fluid_boxes[1], ug_coll)
+            end
+          end
+        end
+      end
+    end
+
+    if src_kw and src_kw > 0 then
+      local per_port = src_kw * math.max(1, tier.utu_distance / math.max(1, src_reach))
+      if vanilla_kw and vanilla_kw > 0 then
+        per_port = math.max(per_port, vanilla_kw * math.max(1, tier.utu_distance / math.max(1, vanilla_reach)))
+      end
+      tier_per_port_kw[tier.id] = per_port
+    end
+  end
+
+  if shared.VALVE then
+    local vcfg = shared.VALVE
+    local v_tier = shared.TIER_MAP[vcfg.tier_id]
+    local v_src_ptg = v_tier and data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][v_tier.source_pipe] or nil
+    local v_ug_coll = extract_ug_collision_mask(v_src_ptg)
+    local v_auto = data.raw["storage-tank"] and data.raw["storage-tank"][vcfg.name .. "-auto"]
+    if v_auto then
+      v_auto.heating_energy = nil
+      apply_ug_coll(v_auto.fluid_box, v_ug_coll)
+    end
+    local per_port = tier_per_port_kw[vcfg.tier_id]
+    local src_valve = (vcfg.source_valve and data.raw.valve and data.raw.valve[vcfg.source_valve])
+      or (data.raw.valve and data.raw.valve["one-way-valve"])
+      or nil
+    local v_base_kw = parse_energy_kw(src_valve and src_valve.heating_energy) or 20
+    for _, v in ipairs(shared.flow_control_variants(vcfg)) do
+      local ve = data.raw.valve and data.raw.valve[v.name]
+      if ve then
+        apply_ug_coll(ve.fluid_box, v_ug_coll)
+        if per_port then
+          ve.heating_energy = tostring(round_up_10(v_base_kw + 2 * per_port)) .. "kW"
+        end
+      end
+    end
+  end
+
+  for _, pcfg in ipairs(shared.PUMPS) do
+    local p_tier = shared.TIER_MAP[pcfg.tier_id]
+    local p_src_ptg = (pcfg.sync_extent_pipe and data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][pcfg.sync_extent_pipe])
+      or (p_tier and data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][p_tier.source_pipe])
+      or nil
+    local p_ug_coll = extract_ug_collision_mask(p_src_ptg)
+    local p_auto = data.raw["storage-tank"] and data.raw["storage-tank"][pcfg.name .. "-auto"]
+    if p_auto then
+      p_auto.heating_energy = nil
+      apply_ug_coll(p_auto.fluid_box, p_ug_coll)
+    end
+    local per_port = tier_per_port_kw[pcfg.tier_id]
+    local src_p = (pcfg.source_pump and data.raw.pump and data.raw.pump[pcfg.source_pump])
+      or (data.raw.pump and data.raw.pump["pump"])
+      or nil
+    local p_base_kw = parse_energy_kw(src_p and src_p.heating_energy) or 30
+    for _, v in ipairs(shared.flow_control_variants(pcfg)) do
+      for _, ep_name in ipairs({ v.name, v.cv_name }) do
+        local pe = data.raw.pump and data.raw.pump[ep_name]
+        if pe then
+          apply_ug_coll(pe.fluid_box, p_ug_coll)
+          if per_port then
+            pe.heating_energy = tostring(round_up_10(p_base_kw + 2 * per_port)) .. "kW"
+          end
+        end
+      end
+      if v.gauge_base then
+        for _, sfx in ipairs({ "-input", "-output" }) do
+          local ge = data.raw["storage-tank"] and data.raw["storage-tank"][v.gauge_base .. sfx]
+          if ge then
+            ge.heating_energy = nil
+            apply_ug_coll(ge.fluid_box, p_ug_coll)
+          end
+        end
+      end
+    end
+  end
+
+  if data.raw["pipe-to-ground"] then
+    for ename, proto in pairs(data.raw["pipe-to-ground"]) do
+      if type(ename) == "string" and ename:match("^cfh%-guide%-") then
+        proto.heating_energy = nil
       end
     end
   end

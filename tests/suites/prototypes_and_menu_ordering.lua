@@ -48,6 +48,29 @@ table.insert(cases, {
       reach_ok = reach_ok
         and (shared.tier_distance("t1", "gtu") == 13) and (shared.tier_distance("t1", "utu") == 13)
         and (shared.tier_distance("t2", "gtu") == 25) and (shared.tier_distance("t2", "utu") == 25)
+    elseif shared.PACK_ID == "krastorio2" then
+      reach_ok = reach_ok
+        and (shared.tier_distance("k1", "gtu") == 22) and (shared.tier_distance("k1", "utu") == 22)
+        and (shared.tier_distance("k2", "gtu") == 34) and (shared.tier_distance("k2", "utu") == 34)
+        and (shared.PUMP_NAMES["cfh-ug-small-pump-2"] ~= nil)
+    elseif shared.PACK_ID == "bobs_angels" then
+      reach_ok = reach_ok
+        and (shared.tier_distance("b2", "gtu") > shared.tier_distance("b1", "gtu"))
+        and (shared.tier_distance("b3", "gtu") > shared.tier_distance("b2", "gtu"))
+        and (shared.PUMP_NAMES["cfh-ug-small-pump-4"] ~= nil)
+    elseif shared.PACK_ID == "pyanodons" then
+      reach_ok = reach_ok
+        and (shared.tier_distance("p1", "gtu") == 13)
+        and (shared.tier_distance("p2", "gtu") == 36)
+        and ((not shared.TIER_MAP["p3"]) or (shared.tier_distance("p3", "gtu") == 52))
+    elseif shared.PACK_ID == "space_exploration" then
+      reach_ok = reach_ok
+        and (shared.tier_distance("sp", "gtu") == 10)
+        and (shared.tier_distance("s2", "gtu") > shared.tier_distance("s1", "gtu"))
+    elseif shared.PACK_ID == "ultracube" then
+      reach_ok = reach_ok
+        and (shared.tier_distance("u1", "gtu") == 13)
+        and (shared.tier_distance("u2", "gtu") == 25)
     end
 
     local u1 = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 2), position = { 0.5, 0.5 }, direction = D.north, force = "player" })
@@ -94,11 +117,24 @@ table.insert(cases, {
       and (gtu_item_p.stack_size == ref_pipe_item.stack_size)
       and (utu_item_p.stack_size == ref_pipe_item.stack_size)
 
-    local ok = reach_ok and boundary_ok and pack_ok and stack_ok
+    local sa_ok = true
+    if script.active_mods["space-age"] then
+      local g_m1 = prototypes.entity[shared.entity_name(t1_id, "gtu", 1)]
+      local g_m15 = prototypes.entity[shared.entity_name(t1_id, "gtu", 15)]
+      local v_p = shared.HAS_UG_VALVE and prototypes.entity[shared.VALVE_NAME] or nil
+      local p_p = prototypes.entity[shared.PUMPS[1].name]
+      sa_ok = (g_m1 and g_m1.heating_energy > 0)
+        and (g_m15 and g_m15.heating_energy > g_m1.heating_energy)
+        and ((not v_p) or (v_p.heating_energy > 0))
+        and (p_p and p_p.heating_energy > 0)
+    end
+
+    local ok = reach_ok and boundary_ok and pack_ok and stack_ok and sa_ok
     return ok, string.format(
-      "reach=(%d,%d) boundary=%s pack=%s(%s) stack=(%d==%d)",
+      "reach=(%d,%d) boundary=%s pack=%s(%s) stack=(%d==%d) sa=%s",
       gtu_d, utu_d, tostring(boundary_ok), tostring(shared.PACK_ID), tostring(pack_ok),
-      gtu_item_p and gtu_item_p.stack_size or -1, ref_pipe_item and ref_pipe_item.stack_size or -1
+      gtu_item_p and gtu_item_p.stack_size or -1, ref_pipe_item and ref_pipe_item.stack_size or -1,
+      tostring(sa_ok)
     )
   end,
 })
@@ -163,6 +199,34 @@ table.insert(cases, {
         })
         and strictly_ordered(prototypes.entity, {
           "pipe", "pipe-to-ground", "cfh-t1-utu-auto", "cfh-t1-gtu-auto", "cfh-t2-utu-auto", "cfh-t2-gtu-auto",
+          "pump", shared.VALVE_NAME, "cfh-ug-small-pump-1",
+        })
+    elseif shared.PACK_ID == "krastorio2" then
+      order_ok = strictly_ordered(prototypes.item, {
+          "pipe", "pipe-to-ground", "cfh-k1-utu", "cfh-k1-gtu", "cfh-k2-utu", "cfh-k2-gtu",
+          "pump", shared.VALVE_NAME, "cfh-ug-small-pump-1", "cfh-ug-small-pump-2",
+        })
+    elseif shared.PACK_ID == "bobs_angels" then
+      order_ok = strictly_ordered(prototypes.item, {
+          "pipe-to-ground", "cfh-b1-utu", "cfh-b1-gtu", "cfh-b2-utu", "cfh-b2-gtu", "cfh-b3-utu", "cfh-b3-gtu",
+        })
+    elseif shared.PACK_ID == "pyanodons" then
+      order_ok = strictly_ordered(prototypes.item, {
+          "pipe", "pipe-to-ground", "cfh-p1-utu", "cfh-p1-gtu",
+        })
+        and strictly_ordered(prototypes.item, {
+          "niobium-pipe-to-ground", "cfh-p2-utu", "cfh-p2-gtu",
+        })
+    elseif shared.PACK_ID == "space_exploration" then
+      order_ok = strictly_ordered(prototypes.item, {
+          "pipe", "pipe-to-ground", "cfh-s1-utu", "cfh-s1-gtu",
+        })
+        and strictly_ordered(prototypes.item, {
+          "se-space-pipe", "se-space-pipe-to-ground", "cfh-sp-utu", "cfh-sp-gtu",
+        })
+    elseif shared.PACK_ID == "ultracube" then
+      order_ok = strictly_ordered(prototypes.item, {
+          "pipe", "pipe-to-ground", "cfh-u1-utu", "cfh-u1-gtu", "cfh-u2-utu", "cfh-u2-gtu",
           "pump", shared.VALVE_NAME, "cfh-ug-small-pump-1",
         })
     else
@@ -290,7 +354,7 @@ table.insert(cases, {
   run = function(_ctx)
     local reg = compat.get_registry()
     local seen_ids = {}
-    local reg_ok = (type(reg) == "table") and (#reg >= 2)
+    local reg_ok = (type(reg) == "table") and (#reg >= 7)
     for _, pack in ipairs(reg) do
       if type(pack) ~= "table"
         or type(pack.id) ~= "string" or pack.id == ""
@@ -305,7 +369,7 @@ table.insert(cases, {
       seen_ids[pack.id] = true
     end
 
-    local expected_pack = script.active_mods["nullius"] and "nullius" or "vanilla"
+    local expected_pack = compat.select_pack(compat.detect_env()).id
     local active_ok = (shared.IS_NULLIUS == nil)
       and (shared.PACK ~= nil)
       and (shared.PACK_ID == expected_pack)

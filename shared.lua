@@ -14,7 +14,7 @@ M.PACK = active_pack
 M.PACK_ID = active_pack.id
 M.PACK_CONFIG = pack_config
 
-local native_isolation = (active_pack.features and active_pack.features.native_pipe_tier_isolation == true)
+local native_isolation = compat.is_native_pipe_tier_isolated(active_pack, pack_config)
 local isolate_tiers = native_isolation
 if (not native_isolation) and settings and settings.startup and settings.startup["cfh-isolate-pipe-tiers"] then
   isolate_tiers = (settings.startup["cfh-isolate-pipe-tiers"].value == true)

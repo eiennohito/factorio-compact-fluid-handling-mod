@@ -3,7 +3,7 @@
 return {
   id = "nullius",
   name = "Nullius",
-  priority = 100,
+  priority = 200,
 
   matches = function(env)
     return env.mods["nullius"] ~= nil
