@@ -1,5 +1,6 @@
 -- Vanilla compatibility pack descriptor (fallback baseline).
 
+---@type CFH.CompatPack
 return {
   id = "vanilla",
   name = "Vanilla",

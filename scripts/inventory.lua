@@ -5,11 +5,14 @@ local shared = require("shared")
 
 local M = {}
 
+---@param q CFH.QualityInput
+---@return string
 function M.normalize_quality(q)
   if type(q) == "string" then
     return (q ~= "") and q or "normal"
   end
   if type(q) == "userdata" then
+    ---@cast q LuaQualityPrototype
     if q.valid and type(q.name) == "string" and q.name ~= "" then
       return q.name
     end
@@ -24,11 +27,15 @@ function M.normalize_quality(q)
   return "normal"
 end
 
+---@param entity LuaEntity?
+---@return string
 function M.entity_quality(entity)
   if not (entity and entity.valid) then return "normal" end
   return M.normalize_quality(entity.quality)
 end
 
+---@param player LuaPlayer?
+---@return string
 function M.cursor_quality(player)
   if not (player and player.valid) then return "normal" end
   local cs = player.cursor_stack
@@ -42,10 +49,15 @@ function M.cursor_quality(player)
   return "normal"
 end
 
+---@param item_name string
+---@param quality? CFH.QualityInput
+---@return string
 function M.make_item_key(item_name, quality)
   return tostring(item_name) .. "\0" .. M.normalize_quality(quality)
 end
 
+---@param key string
+---@return string?, string
 function M.parse_item_key(key)
   if type(key) ~= "string" then return nil, "normal" end
   local sep = key:find("\0", 1, true)
@@ -55,6 +67,8 @@ function M.parse_item_key(key)
   return key:sub(1, sep - 1), M.normalize_quality(key:sub(sep + 1))
 end
 
+---@param player LuaPlayer?
+---@return boolean
 function M.player_has_free_build(player)
   if not (player and player.valid) then return true end
   if player.cheat_mode then return true end
@@ -62,6 +76,10 @@ function M.player_has_free_build(player)
   return false
 end
 
+---@param player LuaPlayer?
+---@param item_name? string
+---@param quality? CFH.QualityInput
+---@return integer
 function M.count_player_item(player, item_name, quality)
   if not (player and player.valid and item_name) then return 0 end
   local q = M.normalize_quality(quality)
@@ -77,6 +95,11 @@ function M.count_player_item(player, item_name, quality)
   return total
 end
 
+---@param player LuaPlayer?
+---@param item_name? string
+---@param delta integer
+---@param quality? CFH.QualityInput
+---@return integer, boolean
 function M.adjust_player_item(player, item_name, delta, quality)
   if not (player and player.valid and item_name) or delta == 0 then
     return math.abs(delta or 0), true
@@ -119,6 +142,10 @@ function M.adjust_player_item(player, item_name, delta, quality)
   return removed, (removed >= need)
 end
 
+---@param deltas table<string, integer>
+---@param item_name? string
+---@param delta integer
+---@param quality? CFH.QualityInput
 function M.add_delta(deltas, item_name, delta, quality)
   if not item_name or delta == 0 then return end
   local key = M.make_item_key(item_name, quality)
@@ -132,6 +159,9 @@ end
 
 -- Check whether player can pay all negative deltas (costs).
 -- deltas map: item_key -> signed delta (negative = consume, positive = refund).
+---@param player LuaPlayer?
+---@param deltas table<string, integer>
+---@return boolean, string?, integer?, integer?, string?
 function M.can_afford_deltas(player, deltas)
   if M.player_has_free_build(player) then return true end
   for key, delta in pairs(deltas) do
@@ -147,6 +177,9 @@ function M.can_afford_deltas(player, deltas)
   return true
 end
 
+---@param player LuaPlayer?
+---@param deltas table<string, integer>
+---@return boolean
 function M.apply_cost_deltas(player, deltas)
   if M.player_has_free_build(player) then return true end
   -- Refunds first, then removals (so inventory slots free up first if needed)
@@ -169,6 +202,11 @@ function M.apply_cost_deltas(player, deltas)
   return all_ok
 end
 
+---@param player LuaPlayer?
+---@param pos? MapPosition
+---@param missing_item? string
+---@param need? integer
+---@param have? integer
 function M.notify_insufficient(player, pos, missing_item, need, have)
   if not (player and player.valid) then return end
   local target_pos = pos or player.position
@@ -183,6 +221,8 @@ end
 
 --- Losslessly return any real item stack in cursor to inventory (or spill on ground).
 --- Hidden `*-cursor` items are transient proxies and are cleared directly.
+---@param player LuaPlayer?
+---@return boolean
 function M.safe_return_cursor_to_inventory(player)
   if not (player and player.valid) then return true end
   local cs = player.cursor_stack
@@ -225,6 +265,9 @@ function M.safe_return_cursor_to_inventory(player)
 end
 
 --- Swap a hidden `*-cursor` proxy back into the player's real `user_item` stack without losing items.
+---@param player LuaPlayer?
+---@param cinfo? CFH.CursorInfo
+---@param quality? CFH.QualityInput
 function M.restore_cursor_to_user_item(player, cinfo, quality)
   if not (player and player.valid and cinfo) or cinfo.is_auto then return end
   local q = M.normalize_quality(quality or cinfo.quality)

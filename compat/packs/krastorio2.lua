@@ -1,5 +1,6 @@
 -- Krastorio 2 & Krastorio 2 Spaced Out compatibility pack descriptor.
 
+---@type CFH.CompatPack
 return {
   id = "krastorio2",
   name = "Krastorio 2",

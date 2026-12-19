@@ -3,6 +3,7 @@
 -- under compat/packs/<name>.lua and require it explicitly in this list.
 -- Pack selection picks the matching descriptor with the highest `priority`.
 
+---@type CFH.CompatPack[]
 return {
   require("compat.packs.nullius"),
   require("compat.packs.ultracube"),

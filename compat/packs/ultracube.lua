@@ -1,5 +1,6 @@
 -- Ultracube: Age of Cube compatibility pack descriptor.
 
+---@type CFH.CompatPack
 return {
   id = "ultracube",
   name = "Ultracube",
@@ -199,6 +200,7 @@ return {
   end,
 
   on_data_updates = function(_ctx)
+    local add_mystery_recipe = rawget(_G, "add_mystery_recipe")
     if type(add_mystery_recipe) == "function" then
       for _, name in ipairs({
         "cfh-u1-gtu",

@@ -5,6 +5,7 @@ local core = require("scripts.core")
 local guides = require("scripts.guides")
 
 local D = defines.direction
+---@type CFH.TestCase[]
 local cases = {}
 
 table.insert(cases, {
@@ -202,7 +203,7 @@ table.insert(cases, {
     storage.recent_placed[player.index] = nil
     core.record_recent_placed(player, m_north_b)
     local b_mid = ctx.sim_build(utu_item, { 44.5, 10.5 }, D.north, nil, core.get_player_recent_set(player))
-    local no_b_split_ok = b_mid and b_mid.valid
+    local no_b_split_ok = b_mid and b_mid.valid and m1_after_dry and m1_after_dry.valid
       and (core.get_connector_world_mask(b_mid) == 1)
       and (b_mid.get_fluid_segment_id(1) ~= m1_after_dry.get_fluid_segment_id(1))
     if b_mid and b_mid.valid then b_mid.destroy() end
@@ -613,7 +614,7 @@ table.insert(cases, {
     local reuse_ok = (tracked_count > 50) and (reused_count == tracked_count)
 
     local held_now = guides.get_held_connector(player)
-    local expected_specs = guides.build_dummy_specs(surface, player.position, held_now, nil, nil, core.get_player_recent_set(player), storage.cursor_fluid[player.index])
+    local expected_specs = held_now and guides.build_dummy_specs(surface, player.position, held_now, nil, nil, core.get_player_recent_set(player), storage.cursor_fluid[player.index]) or {}
     local expected_map = {}
     local exp_cnt = 0
     for _, sp in ipairs(expected_specs) do

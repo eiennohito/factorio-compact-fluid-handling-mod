@@ -1,5 +1,6 @@
 -- Space Exploration (+ optional Krastorio 2) compatibility pack descriptor.
 
+---@type CFH.CompatPack
 return {
   id = "space_exploration",
   name = "Space Exploration",

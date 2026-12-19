@@ -5,6 +5,7 @@ local core = require("scripts.core")
 local guides = require("scripts.guides")
 
 local D = defines.direction
+---@type CFH.TestCase[]
 local cases = {}
 
 table.insert(cases, {
@@ -127,7 +128,7 @@ table.insert(cases, {
         local ug_valve_auto = surface.create_entity({ name = shared.VALVE_NAME .. "-auto", position = { 75.5, 0.5 }, direction = D.north, force = "player" })
         local ug_valve = core.replace_flow_control_auto(ug_valve_auto, player)
         local v_neighbors = (ug_valve and ug_valve.valid and ug_valve.fluidbox_neighbours and ug_valve.fluidbox_neighbours[1]) or {}
-        valve_bridge_ok = v_t1.valid and v_t2.valid and ug_valve and ug_valve.valid and (#v_neighbors == 2)
+        valve_bridge_ok = (v_t1.valid and v_t2.valid and ug_valve and ug_valve.valid and (#v_neighbors == 2)) == true
       end
 
       local gt_fc_1 = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 4), position = { 78.5, 0.5 }, direction = D.north, force = "player" })
@@ -135,7 +136,7 @@ table.insert(cases, {
       player.cursor_stack.set_stack({ name = "cfh-ug-small-pump-1", count = 1 })
       local held_fc = guides.get_held_connector(player)
       player.cursor_stack.clear()
-      local fc_specs = guides.build_dummy_specs(surface, { x = 80.5, y = 0.5 }, held_fc, 16, nil)
+      local fc_specs = held_fc and guides.build_dummy_specs(surface, { x = 80.5, y = 0.5 }, held_fc, 16, nil) or {}
       local saw_fc_t1, saw_fc_t2, ray_name_ok = false, false, true
       for _, sp in ipairs(fc_specs) do
         if sp.name ~= shared.guide_ray_name(nil, sp.length) then
@@ -241,11 +242,11 @@ table.insert(cases, {
       p5_src_b.add_fluid(1, { name = FLUID_B, amount = 50 })
       local p5_built_t2 = ctx.sim_build(gtu_t2, { 40.5, 2.5 }, D.south)
       local p5_src_after = core.find_connector_at(surface, { 40.5, 3.5 })
-      nonblock_ok = p5_pump.valid and p5_opp_t2.valid and p5_src_after and p5_src_after.valid and p5_built_t2 and p5_built_t2.valid
+      nonblock_ok = (p5_pump.valid and p5_opp_t2.valid and p5_src_after and p5_src_after.valid and p5_built_t2 and p5_built_t2.valid
         and shared.has_bit(core.get_connected_underground_mask(p5_built_t2), 1)
         and (ctx.count_connected_underground(p5_opp_t2) == 1)
         and (ctx.count_connected_underground(p5_pump) == 0)
-        and (p5_built_t2.get_fluid_segment_id(1) == p5_opp_t2.get_fluid_segment_id(1))
+        and (p5_built_t2.get_fluid_segment_id(1) == p5_opp_t2.get_fluid_segment_id(1))) == true
     end
 
     local ok = nillus_geom_ok and mutate_ok and paste_ok and tunnel_past_ok and nonblock_ok

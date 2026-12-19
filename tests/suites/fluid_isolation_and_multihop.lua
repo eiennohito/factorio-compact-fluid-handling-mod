@@ -4,6 +4,7 @@ local shared = require("shared")
 local core = require("scripts.core")
 
 local D = defines.direction
+---@type CFH.TestCase[]
 local cases = {}
 
 table.insert(cases, {
@@ -160,12 +161,21 @@ table.insert(cases, {
             fcnt = fcnt + 1
           end
         end
-        if fcnt >= 2 and rp.category then
+        if fcnt >= 2 and rp.categories then
           for _, ep in pairs(prototypes.entity) do
-            if ep.type == "assembling-machine" and ep.crafting_categories and ep.crafting_categories[rp.category]
+            if ep.type == "assembling-machine" and ep.crafting_categories
               and ep.fluidbox_prototypes and #ep.fluidbox_prototypes >= 2
               and ep.tile_width <= 5 and ep.tile_height <= 5 then
-              return ep, rname
+              local can_craft = false
+              for _, cat in ipairs(rp.categories) do
+                if ep.crafting_categories[cat] then
+                  can_craft = true
+                  break
+                end
+              end
+              if can_craft then
+                return ep, rname
+              end
             end
           end
         end
@@ -281,14 +291,18 @@ table.insert(cases, {
 
       local m1_pos = align_center(col_a - pa.ox, row_y - 5 - pa.oy, mproto)
       local m1 = spawn_machine(m1_pos, D.north)
+      if not m1 then return false end
       local pa1 = read_port(m1, pa.fluid)
+      if not pa1 then return false end
       local ia_top_pos = { col_a, m1.position.y + pa1.oy }
       spawn_conn("gtu", 4, ia_top_pos, pa1.dir)
       spawn_conn("utu", 5, { col_a, row_y }, D.north)
 
       local m2_pos = align_center(col_b - pb.ox, row_y + 5 - pb.oy, mproto)
       local m2 = spawn_machine(m2_pos, D.north)
+      if not m2 then return false end
       local pb2 = read_port(m2, pb.fluid)
+      if not pb2 then return false end
       local ib_top_pos = { col_b, m2.position.y + pb2.oy }
       spawn_conn("gtu", 1, ib_top_pos, pb2.dir)
       spawn_conn("utu", 5, { col_b, row_y }, D.north)
@@ -297,7 +311,9 @@ table.insert(cases, {
       local px_off = (pa.ox > 0) and { ox = -pa.ox, oy = -pa.oy, dir = shared.opposite_dir(pa.dir) } or pa
       local m3_pos = align_center(col_x - px_off.ox, row_y - px_off.oy, mproto)
       local m3 = spawn_machine(m3_pos, xdir)
+      if not m3 then return false end
       local pa3 = read_port(m3, pa.fluid)
+      if not pa3 then return false end
       local x_pos = { m3.position.x + pa3.ox, m3.position.y + pa3.oy }
 
       local x_ent
@@ -319,7 +335,7 @@ table.insert(cases, {
           direction = pa3.dir,
           force = "player",
         })
-        x_ent = core.apply_on_built(raw_gh, player, { tier = t1_id, kind = "gtu", is_auto = true }, nil, nil)
+        x_ent = core.apply_on_built(raw_gh, player, { tier = t1_id, kind = "gtu", is_auto = true, user_item = gtu_item }, nil, nil)
       end
 
       local ia_bot = core.find_connector_at(surface, { col_a, row_y })

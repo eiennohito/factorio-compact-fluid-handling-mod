@@ -45,6 +45,10 @@ local PIPE_KEY_FOR_MASK = {
   [15] = "cross",
 }
 
+---@param path string
+---@param tint? CFH.ColorRGBA
+---@param extra? table
+---@return table
 local function tile_layer(path, tint, extra)
   local t = {
     filename = GFX .. "entity/" .. path,
@@ -65,6 +69,9 @@ local function tile_layer(path, tint, extra)
   return t
 end
 
+---@param base_tint? CFH.ColorRGBA
+---@param extra_tint? CFH.ColorRGBA
+---@return CFH.ColorRGBA?
 local function multiply_tints(base_tint, extra_tint)
   if not extra_tint then
     return base_tint and util.table.deepcopy(base_tint) or nil
@@ -80,6 +87,10 @@ local function multiply_tints(base_tint, extra_tint)
   }
 end
 
+---@param source_pictures? table
+---@param tier? CFH.TierConfig
+---@param facing_dir defines.direction
+---@return table?
 local function resolve_source_dir_pic(source_pictures, tier, facing_dir)
   local pics = source_pictures
   if not pics and data and data.raw and data.raw["pipe-to-ground"] then
@@ -91,6 +102,11 @@ local function resolve_source_dir_pic(source_pictures, tier, facing_dir)
   return pics[KEY_FOR_DIR[facing_dir] or "north"]
 end
 
+---@param source_pipe_pictures? table
+---@param tier? CFH.TierConfig
+---@param mask_or_key CFH.BitMask | string
+---@param pipe_name? string
+---@return table?
 local function resolve_source_pipe_pic(source_pipe_pictures, tier, mask_or_key, pipe_name)
   local pics = source_pipe_pictures
   if not pics and data and data.raw and data.raw.pipe then
@@ -103,6 +119,9 @@ local function resolve_source_pipe_pic(source_pipe_pictures, tier, mask_or_key, 
   return pics[key]
 end
 
+---@param dst table[]
+---@param sprite? table
+---@param extra_tint? CFH.ColorRGBA
 local function append_sprite_layers(dst, sprite, extra_tint)
   if type(sprite) ~= "table" then return end
   local src_layers = sprite.layers or { sprite }
@@ -115,6 +134,9 @@ local function append_sprite_layers(dst, sprite, extra_tint)
   end
 end
 
+---@param val number | number[] | nil
+---@param idx integer
+---@return number?
 local function get_dim(val, idx)
   if type(val) == "table" then
     return val[idx]
@@ -124,6 +146,11 @@ end
 
 -- Crop native 128x128 (or 160x160 single) pipe sprite cleanly inside the shared vault pit window
 -- centered at (64, 74.5), gracefully falling back for custom mod sizes.
+---@param dst table[]
+---@param sprite? table
+---@param extra_tint? CFH.ColorRGBA
+---@param crop_mode string
+---@param world_mask CFH.BitMask
 local function append_cropped_pipe_layers(dst, sprite, extra_tint, crop_mode, world_mask)
   if type(sprite) ~= "table" then return end
   local is_ending = (crop_mode == "ending")
@@ -194,11 +221,17 @@ end
 
 M.GTU_PLATE_SHIFT = shared.GTU_PLATE_SHIFT
 
+---@param s? number[] | { x?: number, y?: number }
+---@return number[]
 local function shift_copy(s)
   if not s then return { 0, 0 } end
   return { s[1] or s.x or 0, s[2] or s.y or 0 }
 end
 
+---@param dst table[]
+---@param world_mask CFH.BitMask
+---@param arrow_tint? CFH.ColorRGBA
+---@param shift? number[]
 local function append_arrow_layers(dst, world_mask, arrow_tint, shift)
   local extra = shift and { shift = shift_copy(shift) } or nil
   for _, spec in ipairs(DIR_SPECS) do
@@ -209,6 +242,9 @@ local function append_arrow_layers(dst, world_mask, arrow_tint, shift)
   end
 end
 
+---@param dst table[]
+---@param tier CFH.TierConfig
+---@param facing_dir defines.direction
 local function append_gtu_plate_layers(dst, tier, facing_dir)
   local extra_base = { shift = shift_copy(M.GTU_PLATE_SHIFT[facing_dir]) }
   local extra_sh = { draw_as_shadow = true, shift = shift_copy(M.GTU_PLATE_SHIFT[facing_dir]) }
@@ -217,6 +253,11 @@ local function append_gtu_plate_layers(dst, tier, facing_dir)
   table.insert(dst, tile_layer("gtu-plate-wear.png", nil, extra_base))
 end
 
+---@param dst table[]
+---@param tier CFH.TierConfig
+---@param world_mask CFH.BitMask
+---@param facing_dir defines.direction
+---@param source_pictures? table
 local function append_gtu_top_layers(dst, tier, world_mask, facing_dir, source_pictures)
   local src_pic = resolve_source_dir_pic(source_pictures, tier, facing_dir)
   local pipe_tint = tier and tier.source_pipe_tint or nil
@@ -226,6 +267,11 @@ local function append_gtu_top_layers(dst, tier, world_mask, facing_dir, source_p
   append_arrow_layers(dst, world_mask, tier.arrow_tint, M.GTU_PLATE_SHIFT[facing_dir])
 end
 
+---@param dst table[]
+---@param plate_tint? CFH.ColorRGBA
+---@param trim_tint? CFH.ColorRGBA
+---@param is_closed? boolean
+---@param repeat_count? integer
 local function append_hatch_plate_layers(dst, plate_tint, trim_tint, is_closed, repeat_count)
   local sh_extra = { draw_as_shadow = true }
   local rep_extra = repeat_count and { repeat_count = repeat_count } or nil
@@ -246,6 +292,10 @@ local function append_hatch_plate_layers(dst, plate_tint, trim_tint, is_closed, 
   end
 end
 
+---@param dst table[]
+---@param tier CFH.TierConfig
+---@param world_mask CFH.BitMask
+---@param source_pipe_pictures? table
 local function append_utu_pit_contents(dst, tier, world_mask, source_pipe_pictures)
   local conn_count = shared.mask_popcount(world_mask or 0)
   local pipe_pic = resolve_source_pipe_pic(source_pipe_pictures, tier, world_mask)
@@ -256,6 +306,11 @@ local function append_utu_pit_contents(dst, tier, world_mask, source_pipe_pictur
   end
 end
 
+---@param tier CFH.TierConfig
+---@param kind CFH.ConnectorKind
+---@param world_mask CFH.BitMask
+---@param facing_dir defines.direction
+---@return table
 local function build_connector_plate_dir_sprite(tier, kind, world_mask, facing_dir)
   local layers = {}
   if kind == "gtu" then
@@ -267,6 +322,13 @@ local function build_connector_plate_dir_sprite(tier, kind, world_mask, facing_d
   return { layers = layers }
 end
 
+---@param tier CFH.TierConfig
+---@param kind CFH.ConnectorKind
+---@param world_mask CFH.BitMask
+---@param facing_dir defines.direction
+---@param source_pictures? table
+---@param source_pipe_pictures? table
+---@return table
 local function build_connector_top_dir_sprite(tier, kind, world_mask, facing_dir, source_pictures, source_pipe_pictures)
   local layers = {}
   if kind == "gtu" then
@@ -290,6 +352,13 @@ local function build_connector_top_dir_sprite(tier, kind, world_mask, facing_dir
   return { layers = layers }
 end
 
+---@param tier CFH.TierConfig
+---@param kind CFH.ConnectorKind
+---@param world_mask CFH.BitMask
+---@param facing_dir defines.direction
+---@param source_pictures? table
+---@param source_pipe_pictures? table
+---@return table
 local function build_connector_dir_sprite(tier, kind, world_mask, facing_dir, source_pictures, source_pipe_pictures)
   local layers = {}
 
@@ -317,6 +386,10 @@ local function build_connector_dir_sprite(tier, kind, world_mask, facing_dir, so
   return { layers = layers }
 end
 
+---@param tier CFH.TierConfig
+---@param kind CFH.ConnectorKind
+---@param local_mask CFH.BitMask
+---@return table
 function M.make_connector_plate_pictures(tier, kind, local_mask)
   return {
     north = build_connector_plate_dir_sprite(tier, kind, shared.local_to_world(local_mask, D.north), D.north),
@@ -326,6 +399,12 @@ function M.make_connector_plate_pictures(tier, kind, local_mask)
   }
 end
 
+---@param tier CFH.TierConfig
+---@param kind CFH.ConnectorKind
+---@param local_mask CFH.BitMask
+---@param source_pictures? table
+---@param source_pipe_pictures? table
+---@return table
 function M.make_connector_top_pictures(tier, kind, local_mask, source_pictures, source_pipe_pictures)
   return {
     north = build_connector_top_dir_sprite(tier, kind, shared.local_to_world(local_mask, D.north), D.north, source_pictures, source_pipe_pictures),
@@ -335,6 +414,12 @@ function M.make_connector_top_pictures(tier, kind, local_mask, source_pictures, 
   }
 end
 
+---@param tier CFH.TierConfig
+---@param kind CFH.ConnectorKind
+---@param local_mask CFH.BitMask
+---@param source_pictures? table
+---@param source_pipe_pictures? table
+---@return table
 function M.make_connector_pictures(tier, kind, local_mask, source_pictures, source_pipe_pictures)
   return {
     north = build_connector_dir_sprite(tier, kind, shared.local_to_world(local_mask, D.north), D.north, source_pictures, source_pipe_pictures),
@@ -344,6 +429,9 @@ function M.make_connector_pictures(tier, kind, local_mask, source_pictures, sour
   }
 end
 
+---@param plate_tint? CFH.ColorRGBA
+---@param trim_tint? CFH.ColorRGBA
+---@return table
 function M.make_hatch_plate_pictures(plate_tint, trim_tint)
   local layers = {}
   append_hatch_plate_layers(layers, plate_tint, trim_tint, false)
@@ -356,6 +444,8 @@ function M.make_hatch_plate_pictures(plate_tint, trim_tint)
   }
 end
 
+---@param tier CFH.TierConfig
+---@return table
 function M.make_utu_auto_pipe_pictures(tier)
   local sprite = build_connector_dir_sprite(tier, "utu", 0, D.north)
   local shape_keys = {
@@ -383,6 +473,7 @@ function M.make_utu_auto_pipe_pictures(tier)
   return pics
 end
 
+---@return table
 function M.make_empty_pictures()
   return {
     north = util.table.deepcopy(EMPTY),
@@ -423,6 +514,11 @@ local VANILLA_PUMP_CORE = {
   },
 }
 
+---@param plate_tint? CFH.ColorRGBA
+---@param trim_tint? CFH.ColorRGBA
+---@param sfx string
+---@param include_plate boolean
+---@return table
 local function make_pump_dir_anim(plate_tint, trim_tint, sfx, include_plate)
   local core = VANILLA_PUMP_CORE[sfx]
   local layers = {}
@@ -457,6 +553,9 @@ local function make_pump_dir_anim(plate_tint, trim_tint, sfx, include_plate)
   return { layers = layers }
 end
 
+---@param plate_tint? CFH.ColorRGBA
+---@param trim_tint? CFH.ColorRGBA
+---@return table
 function M.make_pump_animations(plate_tint, trim_tint)
   return {
     north = make_pump_dir_anim(plate_tint, trim_tint, "n", true),
@@ -466,6 +565,9 @@ function M.make_pump_animations(plate_tint, trim_tint)
   }
 end
 
+---@param plate_tint? CFH.ColorRGBA
+---@param trim_tint? CFH.ColorRGBA
+---@return table
 function M.make_pump_top_animations(plate_tint, trim_tint)
   return {
     north = make_pump_dir_anim(plate_tint, trim_tint, "n", false),
@@ -475,6 +577,10 @@ function M.make_pump_top_animations(plate_tint, trim_tint)
   }
 end
 
+---@param plate_tint? CFH.ColorRGBA
+---@param trim_tint? CFH.ColorRGBA
+---@param sfx string
+---@return table
 local function make_pump_dir_pic(plate_tint, trim_tint, sfx)
   local core = VANILLA_PUMP_CORE[sfx]
   return {
@@ -502,6 +608,9 @@ local function make_pump_dir_pic(plate_tint, trim_tint, sfx)
   }
 end
 
+---@param plate_tint? CFH.ColorRGBA
+---@param trim_tint? CFH.ColorRGBA
+---@return table
 function M.make_pump_pictures(plate_tint, trim_tint)
   return {
     north = make_pump_dir_pic(plate_tint, trim_tint, "n"),
@@ -511,6 +620,13 @@ function M.make_pump_pictures(plate_tint, trim_tint)
   }
 end
 
+---@param plate_tint? CFH.ColorRGBA
+---@param trim_tint? CFH.ColorRGBA
+---@param sfx string
+---@param source_pipe_pictures? table
+---@param regular_pipe_name? string
+---@param include_plate boolean
+---@return table
 local function make_valve_dir_anim(plate_tint, trim_tint, sfx, source_pipe_pictures, regular_pipe_name, include_plate)
   local is_ns = (sfx == "n" or sfx == "s")
   local orient = is_ns and "ns" or "ew"
@@ -525,7 +641,7 @@ local function make_valve_dir_anim(plate_tint, trim_tint, sfx, source_pipe_pictu
     or "pipe"
   local pipe_pic = resolve_source_pipe_pic(source_pipe_pictures, nil, pipe_key, regular_pipe_name or fallback_pipe)
   if pipe_pic then
-    append_cropped_pipe_layers(layers, pipe_pic, { r = 0.86, g = 0.88, b = 0.90, a = 1 }, "pipe")
+    append_cropped_pipe_layers(layers, pipe_pic, { r = 0.86, g = 0.88, b = 0.90, a = 1 }, "pipe", 0)
   end
   table.insert(layers, tile_layer("valve-gate-" .. orient .. ".png"))
   if include_plate then
@@ -543,6 +659,11 @@ local function make_valve_dir_anim(plate_tint, trim_tint, sfx, source_pipe_pictu
   return { layers = layers }
 end
 
+---@param plate_tint? CFH.ColorRGBA
+---@param trim_tint? CFH.ColorRGBA
+---@param source_pipe_pictures? table
+---@param regular_pipe_name? string
+---@return table
 function M.make_valve_animations(plate_tint, trim_tint, source_pipe_pictures, regular_pipe_name)
   return {
     north = make_valve_dir_anim(plate_tint, trim_tint, "n", source_pipe_pictures, regular_pipe_name, true),
@@ -552,6 +673,11 @@ function M.make_valve_animations(plate_tint, trim_tint, source_pipe_pictures, re
   }
 end
 
+---@param plate_tint? CFH.ColorRGBA
+---@param trim_tint? CFH.ColorRGBA
+---@param source_pipe_pictures? table
+---@param regular_pipe_name? string
+---@return table
 function M.make_valve_top_animations(plate_tint, trim_tint, source_pipe_pictures, regular_pipe_name)
   return {
     north = make_valve_dir_anim(plate_tint, trim_tint, "n", source_pipe_pictures, regular_pipe_name, false),
@@ -561,6 +687,11 @@ function M.make_valve_top_animations(plate_tint, trim_tint, source_pipe_pictures
   }
 end
 
+---@param name string
+---@param frame_path string
+---@param arrow_path string
+---@param arrow_tint? CFH.ColorRGBA
+---@return table
 function M.make_overlay_sprite(name, frame_path, arrow_path, arrow_tint)
   return {
     type = "sprite",
@@ -572,6 +703,9 @@ function M.make_overlay_sprite(name, frame_path, arrow_path, arrow_tint)
   }
 end
 
+---@param tier CFH.TierConfig
+---@param kind CFH.ConnectorKind
+---@return table[]
 function M.make_connector_icons(tier, kind)
   return {
     {
@@ -596,6 +730,9 @@ function M.make_connector_icons(tier, kind)
   }
 end
 
+---@param plate_tint? CFH.ColorRGBA
+---@param trim_tint? CFH.ColorRGBA
+---@return table[]
 function M.make_pump_icons(plate_tint, trim_tint)
   return {
     {
@@ -615,6 +752,9 @@ function M.make_pump_icons(plate_tint, trim_tint)
   }
 end
 
+---@param plate_tint? CFH.ColorRGBA
+---@param trim_tint? CFH.ColorRGBA
+---@return table[]
 function M.make_valve_icons(plate_tint, trim_tint)
   return {
     {
@@ -634,6 +774,8 @@ function M.make_valve_icons(plate_tint, trim_tint)
   }
 end
 
+---@param tier CFH.TierConfig
+---@return table[]
 function M.make_tech_icons(tier)
   return {
     {

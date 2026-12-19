@@ -2,6 +2,7 @@
 -- Keep this file pure Lua data (no Factorio runtime globals) so settings.lua
 -- and control.lua can safely probe for test availability via pcall(require, ...).
 
+---@type string[]
 return {
   "shared_math_and_costs",
   "prototypes_and_menu_ordering",

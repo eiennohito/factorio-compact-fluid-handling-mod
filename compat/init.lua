@@ -5,6 +5,8 @@ local registry = require("compat.registry")
 
 local M = {}
 
+---@param arr any[]?
+---@return any[]
 local function shallow_copy_array(arr)
   local out = {}
   if type(arr) == "table" then
@@ -15,6 +17,9 @@ local function shallow_copy_array(arr)
   return out
 end
 
+---@generic T
+---@param val T
+---@return T
 local function copy_table(val)
   if type(val) ~= "table" then
     return val
@@ -26,10 +31,12 @@ local function copy_table(val)
   return out
 end
 
+---@return CFH.CompatPack[]
 function M.get_registry()
   return registry
 end
 
+---@return CFH.CompatEnv
 function M.detect_env()
   if script and script.active_mods then
     return {
@@ -45,6 +52,8 @@ function M.detect_env()
   }
 end
 
+---@param env CFH.CompatEnv
+---@return CFH.CompatPack
 function M.select_pack(env)
   local best_pack = nil
   local best_priority = nil
@@ -68,6 +77,10 @@ function M.select_pack(env)
   return best_pack
 end
 
+---@param pack CFH.CompatPack
+---@param raw_cfg CFH.RawPackConfig
+---@param _env? CFH.CompatEnv
+---@return CFH.PackConfig
 function M.normalize_config(pack, raw_cfg, _env)
   assert(type(raw_cfg) == "table", "Pack '" .. pack.id .. "' build(env) must return a table")
 
@@ -141,8 +154,9 @@ function M.normalize_config(pack, raw_cfg, _env)
   end
 
   local valve = nil
-  if raw_cfg.valve then
-    valve = copy_table(raw_cfg.valve)
+  local raw_valve = raw_cfg.valve
+  if raw_valve then
+    valve = copy_table(raw_valve)
     assert(type(valve.name) == "string" and valve.name ~= "", "Pack '" .. pack.id .. "' valve missing name")
     assert(valve.tier_id and tier_map[valve.tier_id], "Pack '" .. pack.id .. "' valve references unknown tier_id '" .. tostring(valve.tier_id) .. "'")
     valve.distance = valve.distance or tier_map[valve.tier_id].utu_distance
@@ -186,6 +200,8 @@ function M.normalize_config(pack, raw_cfg, _env)
   }
 end
 
+---@param env? CFH.CompatEnv
+---@return CFH.CompatPack, CFH.PackConfig, CFH.CompatEnv
 function M.resolve(env)
   local resolved_env = env or M.detect_env()
   local pack = M.select_pack(resolved_env)
@@ -194,22 +210,30 @@ function M.resolve(env)
   return pack, config, resolved_env
 end
 
+---@type CFH.CompatPack?
 local cached_pack = nil
+---@type CFH.PackConfig?
 local cached_config = nil
+---@type CFH.CompatEnv?
 local cached_env = nil
 
+---@param pack? CFH.CompatPack
+---@param config? CFH.PackConfig
+---@return boolean
 function M.is_native_pipe_tier_isolated(pack, config)
   if config and config.defaults and config.defaults.native_pipe_tier_isolation ~= nil then
     return config.defaults.native_pipe_tier_isolation == true
   end
-  return (pack and pack.features and pack.features.native_pipe_tier_isolation == true)
+  return (pack and pack.features and pack.features.native_pipe_tier_isolation == true) == true
 end
 
+---@return CFH.CompatPack
 function M.get_active_pack()
   local env = M.detect_env()
   return M.select_pack(env)
 end
 
+---@return CFH.CompatPack, CFH.PackConfig, CFH.CompatEnv
 function M.get_active()
   if cached_pack and cached_config and cached_env then
     return cached_pack, cached_config, cached_env
@@ -221,6 +245,8 @@ function M.get_active()
   return pack, config, env
 end
 
+---@param hook_name "register_settings" | "on_data" | "on_data_updates" | "on_data_final_fixes"
+---@param extra_ctx? table<string, any>
 function M.run_hook(hook_name, extra_ctx)
   local pack, config, env = M.get_active()
   local hook = pack[hook_name]

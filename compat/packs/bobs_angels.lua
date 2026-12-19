@@ -1,5 +1,6 @@
 -- Bob's Logistics, Bob's + Angel's, and Artisanal Reskins: Bob's compatibility pack descriptor.
 
+---@type CFH.CompatPack
 return {
   id = "bobs_angels",
   name = "Bob's / Angel's",
@@ -26,6 +27,8 @@ return {
     local pipe_start = (s["bobmods-logistics-pipestarting"] and tonumber(s["bobmods-logistics-pipestarting"].value)) or 11
     local pipe_step = (s["bobmods-logistics-pipeperlevel"] and tonumber(s["bobmods-logistics-pipeperlevel"].value)) or 4
 
+    ---@param level integer
+    ---@return integer
     local function bob_dist(level)
       if ug_overhaul then
         return pipe_start + (level - 1) * pipe_step

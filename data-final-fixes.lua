@@ -17,10 +17,11 @@ for _, tier in ipairs(shared.TIERS) do
   end
 end
 
-local valve_item = shared.VALVE and data.raw.item and data.raw.item[shared.VALVE.name] or nil
-if valve_item then
+local valve_item_cfg = shared.VALVE
+local valve_item = valve_item_cfg and data.raw.item and data.raw.item[valve_item_cfg.name] or nil
+if valve_item_cfg and valve_item then
   local fallback_pipe_item = shared.TIERS[1] and shared.TIERS[1].regular_pipe_item or "pipe"
-  local src = (shared.VALVE.source_valve and data.raw.item[shared.VALVE.source_valve])
+  local src = (valve_item_cfg.source_valve and data.raw.item[valve_item_cfg.source_valve])
     or data.raw.item[fallback_pipe_item]
     or data.raw.item["pipe"]
   if src and src.stack_size then
@@ -40,22 +41,23 @@ for _, pcfg in ipairs(shared.PUMPS) do
   end
 end
 
-if shared.VALVE and data.raw.valve then
+local valve_rate_cfg = shared.VALVE
+if valve_rate_cfg and data.raw.valve then
   local setting = settings.startup["cfh-ug-valve-flow-rate"]
-  local override_per_sec = setting and setting.value or 0
+  local override_per_sec = setting and tonumber(setting.value) or 0
   local resolved_rate
   if override_per_sec > 0 then
     resolved_rate = override_per_sec / 60
   else
-    local src_name = shared.VALVE.source_valve
+    local src_name = valve_rate_cfg.source_valve
     local src_valve = src_name and data.raw.valve[src_name] or nil
     if src_valve and src_valve.flow_rate then
       resolved_rate = src_valve.flow_rate
     else
-      resolved_rate = shared.VALVE.default_flow_rate or (300 / 60)
+      resolved_rate = valve_rate_cfg.default_flow_rate or (300 / 60)
     end
   end
-  for _, v in ipairs(shared.flow_control_variants(shared.VALVE)) do
+  for _, v in ipairs(shared.flow_control_variants(valve_rate_cfg)) do
     local ve = data.raw.valve[v.name]
     if ve then
       ve.flow_rate = resolved_rate
@@ -196,12 +198,12 @@ for _, pcfg in ipairs(shared.PUMPS) do
   final_pump_trims[pcfg.id] = util.table.deepcopy(pcfg.trim_tint)
 end
 
-if shared.VALVE then
-  local vcfg = shared.VALVE
-  local v_anims = sprites.make_valve_animations(vcfg.plate_tint, final_valve_trim, nil, vcfg.regular_pipe_name)
-  local v_plate = sprites.make_hatch_plate_pictures(vcfg.plate_tint, final_valve_trim)
-  local v_top_anims = sprites.make_valve_top_animations(vcfg.plate_tint, final_valve_trim, nil, vcfg.regular_pipe_name)
-  for _, v in ipairs(shared.flow_control_variants(vcfg)) do
+local vcfg_sprite = shared.VALVE
+if vcfg_sprite then
+  local v_anims = sprites.make_valve_animations(vcfg_sprite.plate_tint, final_valve_trim, nil, vcfg_sprite.regular_pipe_name)
+  local v_plate = sprites.make_hatch_plate_pictures(vcfg_sprite.plate_tint, final_valve_trim)
+  local v_top_anims = sprites.make_valve_top_animations(vcfg_sprite.plate_tint, final_valve_trim, nil, vcfg_sprite.regular_pipe_name)
+  for _, v in ipairs(shared.flow_control_variants(vcfg_sprite)) do
     local ve = data.raw.valve and data.raw.valve[v.name]
     if ve then
       ve.integration_patch_render_layer = "floor"
@@ -209,7 +211,7 @@ if shared.VALVE then
       ve.animations = util.table.deepcopy(v_top_anims)
     end
   end
-  local valve_auto = data.raw["storage-tank"] and data.raw["storage-tank"][vcfg.name .. "-auto"]
+  local valve_auto = data.raw["storage-tank"] and data.raw["storage-tank"][vcfg_sprite.name .. "-auto"]
   if valve_auto and valve_auto.pictures then
     valve_auto.pictures.picture = util.table.deepcopy(v_anims)
   end
@@ -222,6 +224,8 @@ end
 if mods["reskins-framework"] then
   local rf_tiers = require("__reskins-framework__.api.tiers")
 
+  ---@param c? CFH.ColorRGBA
+  ---@return CFH.ColorRGBA?
   local function normalize_color(c)
     if not c then return nil end
     local r = c.r or c[1] or 1
@@ -235,6 +239,9 @@ if mods["reskins-framework"] then
     return { r = r, g = g, b = b, a = 1 }
   end
 
+  ---@param c CFH.ColorRGBA
+  ---@param amt number
+  ---@return CFH.ColorRGBA
   local function brighten_color(c, amt)
     return {
       r = c.r + (1 - c.r) * amt,
@@ -244,6 +251,10 @@ if mods["reskins-framework"] then
     }
   end
 
+  ---@param ref_name? string
+  ---@param default_tier integer
+  ---@param prog_tier integer
+  ---@return integer
   local function resolve_tier_number(ref_name, default_tier, prog_tier)
     local src = ref_name and (
       (data.raw.pipe and data.raw.pipe[ref_name])
@@ -259,6 +270,10 @@ if mods["reskins-framework"] then
     return rf_tiers.get_tier({ tier = default_tier, prog_tier = prog_tier or default_tier })
   end
 
+  ---@param icons? table[]
+  ---@param reskins_tier? integer
+  ---@param is_pipe? boolean
+  ---@return table[]?
   local function maybe_label_icons(icons, reskins_tier, is_pipe)
     local show = is_pipe and rf_tiers.show_labels_on_pipes or ((not is_pipe) and rf_tiers.show_labels)
     if show and reskins_tier and reskins_tier > 0 then
@@ -272,7 +287,7 @@ if mods["reskins-framework"] then
     if spec and ((not spec.required_mod) or mods[spec.required_mod]) then
       local ref_pipe = spec.ref_pipe or tier.regular_pipe_entity or tier.regular_pipe_item
       local reskins_tier = resolve_tier_number(ref_pipe, spec.default_tier, spec.prog_tier)
-      local trim_tint = normalize_color(rf_tiers.get_tint(reskins_tier))
+      local trim_tint = normalize_color(rf_tiers.get_tint(reskins_tier)) or tier.trim_tint
       local plate_tint = spec.plate_tint or tier.plate_tint
       local arrow_tint = brighten_color(trim_tint, spec.arrow_boost or 0.30)
       local palette_tier = {
@@ -354,6 +369,7 @@ if mods["reskins-framework"] then
 
       end
 
+      ---@type any
       local tech = tier.tech_name and data.raw.technology and data.raw.technology[tier.tech_name]
       if tech then
         tech.icons = sprites.make_tech_icons(palette_tier)
@@ -476,6 +492,7 @@ if shared.ISOLATE_PIPE_TIERS then
   -- whose normal connections accept "default" to connect to every custom tier category.
   local extra_cats = shared.all_custom_tier_categories()
   if shared.PACK_CONFIG.defaults.patch_non_pipe_entities and #extra_cats > 0 then
+    ---@param pc table
     local function patch_normal_pc(pc)
       if not (pc and type(pc) == "table") then return end
       if pc.connection_type ~= nil and pc.connection_type ~= "normal" then return end
@@ -515,6 +532,7 @@ if shared.ISOLATE_PIPE_TIERS then
       pc.connection_category = cats
     end
 
+    ---@param fb? table
     local function patch_fluid_box(fb)
       if type(fb) == "table" and type(fb.pipe_connections) == "table" then
         for _, pc in ipairs(fb.pipe_connections) do
@@ -554,6 +572,8 @@ end
 -- =========================================================================
 
 do
+  ---@param val? string | number
+  ---@return number?
   local function parse_energy_kw(val)
     if type(val) == "number" then
       return val / 1000
@@ -573,10 +593,14 @@ do
     return nil
   end
 
+  ---@param n number
+  ---@return integer
   local function round_up_10(n)
     return math.ceil(n / 10) * 10
   end
 
+  ---@param ptg? table
+  ---@return number?
   local function extract_ug_reach(ptg)
     if ptg and ptg.fluid_box and ptg.fluid_box.pipe_connections then
       for _, pc in ipairs(ptg.fluid_box.pipe_connections) do
@@ -588,6 +612,8 @@ do
     return 10
   end
 
+  ---@param ptg? table
+  ---@return table?
   local function extract_ug_collision_mask(ptg)
     if ptg and ptg.fluid_box and ptg.fluid_box.pipe_connections then
       for _, pc in ipairs(ptg.fluid_box.pipe_connections) do
@@ -609,6 +635,8 @@ do
     return nil
   end
 
+  ---@param fb? table
+  ---@param mask? table
   local function apply_ug_coll(fb, mask)
     if not (fb and fb.pipe_connections and mask) then return end
     for _, pc in ipairs(fb.pipe_connections) do
@@ -686,22 +714,22 @@ do
     end
   end
 
-  if shared.VALVE then
-    local vcfg = shared.VALVE
-    local v_tier = shared.TIER_MAP[vcfg.tier_id]
+  local vcfg_sa = shared.VALVE
+  if vcfg_sa then
+    local v_tier = shared.TIER_MAP[vcfg_sa.tier_id]
     local v_src_ptg = v_tier and data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][v_tier.source_pipe] or nil
     local v_ug_coll = extract_ug_collision_mask(v_src_ptg)
-    local v_auto = data.raw["storage-tank"] and data.raw["storage-tank"][vcfg.name .. "-auto"]
+    local v_auto = data.raw["storage-tank"] and data.raw["storage-tank"][vcfg_sa.name .. "-auto"]
     if v_auto then
       v_auto.heating_energy = nil
       apply_ug_coll(v_auto.fluid_box, v_ug_coll)
     end
-    local per_port = tier_per_port_kw[vcfg.tier_id]
-    local src_valve = (vcfg.source_valve and data.raw.valve and data.raw.valve[vcfg.source_valve])
+    local per_port = tier_per_port_kw[vcfg_sa.tier_id]
+    local src_valve = (vcfg_sa.source_valve and data.raw.valve and data.raw.valve[vcfg_sa.source_valve])
       or (data.raw.valve and data.raw.valve["one-way-valve"])
       or nil
     local v_base_kw = parse_energy_kw(src_valve and src_valve.heating_energy) or 20
-    for _, v in ipairs(shared.flow_control_variants(vcfg)) do
+    for _, v in ipairs(shared.flow_control_variants(vcfg_sa)) do
       local ve = data.raw.valve and data.raw.valve[v.name]
       if ve then
         apply_ug_coll(ve.fluid_box, v_ug_coll)

@@ -29,6 +29,8 @@ local PIPE_RELATED_TYPES = {
   ["storage-tank"] = true,
 }
 
+---@param entity LuaEntity?
+---@return boolean
 local function is_pipe_related_entity(entity)
   if not (entity and entity.valid) then return false end
   local inner = core.effective_name(entity)
@@ -80,6 +82,10 @@ script.on_load(function()
   end
 end)
 
+---@param player LuaPlayer?
+---@param entity LuaEntity?
+---@param tier_override? string
+---@param fallback_fluid? string
 local function update_cursor_fluid_from_entity(player, entity, tier_override, fallback_fluid)
   if not (player and player.valid and player.index) then return end
   storage.cursor_fluid = storage.cursor_fluid or {}
@@ -118,6 +124,8 @@ end)
 -- Cursor tracking & switching between `*-auto` and `*-m<M>-cursor`
 -- =========================================================================
 
+---@param player LuaPlayer?
+---@return string?
 local function get_cursor_held_name(player)
   if not (player and player.valid) then return nil end
   local cs = player.cursor_stack
@@ -127,11 +135,16 @@ local function get_cursor_held_name(player)
   local cg = player.cursor_ghost
   if cg then
     local raw = (type(cg) == "string") and cg or cg.name
-    return (type(raw) == "string") and raw or (raw and raw.name) or nil
+    if type(raw) == "string" then
+      return raw
+    end
+    return raw and raw.name or nil
   end
   return nil
 end
 
+---@param player LuaPlayer?
+---@return CFH.CursorInfo?
 local function get_cursor_info(player)
   local name = get_cursor_held_name(player)
   local parsed = name and shared.parse_item_name(name) or nil
@@ -146,6 +159,8 @@ local function get_cursor_info(player)
   }
 end
 
+---@param player LuaPlayer?
+---@return string | false
 local function get_cursor_identity_key(player)
   if not (player and player.valid) then return false end
   if player.is_cursor_blueprint() then return "bp" end
@@ -167,6 +182,10 @@ local function get_cursor_identity_key(player)
   return false
 end
 
+---@param player LuaPlayer
+---@param toggle_world_bit CFH.BitMask
+---@param event? CustomInputEvent
+---@return boolean
 local function try_mutate_cursor(player, toggle_world_bit, event)
   local cinfo = get_cursor_info(player)
   if not cinfo then return false end
@@ -208,6 +227,10 @@ local function try_mutate_cursor(player, toggle_world_bit, event)
   return true
 end
 
+---@param player LuaPlayer
+---@param toggle_world_bit CFH.BitMask
+---@param cursor_pos? MapPosition
+---@return boolean
 local function try_mutate_hovered(player, toggle_world_bit, cursor_pos)
   local target = player.selected
   local is_ours = target and target.valid and shared.parse_entity_name(core.effective_name(target)) ~= nil
@@ -233,7 +256,8 @@ local function try_mutate_hovered(player, toggle_world_bit, cursor_pos)
 end
 
 for input_name, bit_val in pairs(INPUT_TO_BIT) do
-  script.on_event(input_name, function(event)
+  script.on_event(input_name, ---@param event CustomInputEvent
+  function(event)
     local player = game.get_player(event.player_index)
     if not (player and player.valid) then return end
 
@@ -253,6 +277,7 @@ for input_name, bit_val in pairs(INPUT_TO_BIT) do
   end)
 end
 
+---@param event CustomInputEvent
 local function handle_flip_input(event)
   if event.in_gui then return end
   local player = game.get_player(event.player_index)
@@ -292,7 +317,8 @@ script.on_event("cfh-flip-v", handle_flip_input)
 -- Build, pre-build, pipette, settings paste, cursor & mining events
 -- =========================================================================
 
-script.on_event(defines.events.on_pre_build, function(event)
+script.on_event(defines.events.on_pre_build, ---@param event EventData.on_pre_build
+function(event)
   local player = game.get_player(event.player_index)
   if not (player and player.valid) then return end
   if player.is_cursor_blueprint() then return end
@@ -380,7 +406,8 @@ script.on_event(defines.events.on_pre_build, function(event)
   end
 end)
 
-script.on_event(defines.events.on_built_entity, function(event)
+script.on_event(defines.events.on_built_entity, ---@param event EventData.on_built_entity
+function(event)
   local entity = event.entity
   if not (entity and entity.valid) then return end
   local player = game.get_player(event.player_index)
@@ -514,7 +541,7 @@ script.on_event(defines.events.on_built_entity, function(event)
   local preferred_fluid = (player and player.valid and storage.cursor_fluid and storage.cursor_fluid[player.index]) or nil
   local final_e, locked_fluid, fluid_propagated = core.apply_on_built(entity, player, build_cursor, replaced, recent_set, preferred_fluid)
   local evicted = false
-  if recordable and final_e and final_e.valid then
+  if recordable and final_e and final_e.valid and player then
     evicted = core.record_recent_placed(player, final_e)
     if core.is_ghost(final_e) then
       storage.cursor_fluid = storage.cursor_fluid or {}
@@ -551,6 +578,7 @@ script.on_event(defines.events.on_built_entity, function(event)
   end
 end)
 
+---@param event EventData.on_robot_built_entity | script_raised_built | script_raised_revive | EventData.on_space_platform_built_entity
 local function handle_non_player_built(event)
   local entity = event.entity
   if not (entity and entity.valid) then return end
@@ -579,6 +607,7 @@ local function handle_non_player_built(event)
     if entity.type ~= "entity-ghost" then
       core.cleanup_mismatched_pump_gauges_at(entity.surface, entity.position, nil)
     end
+    ---@type LuaEntity?
     local final_ent = entity
     if entity.mirroring or info.is_bp then
       final_ent = core.normalize_connector(entity)
@@ -633,7 +662,8 @@ end
 script.on_event(defines.events.on_robot_built_entity, handle_non_player_built)
 script.on_event(defines.events.script_raised_built, handle_non_player_built)
 script.on_event(defines.events.script_raised_revive, handle_non_player_built)
-script.on_event(defines.events.on_entity_cloned, function(event)
+script.on_event(defines.events.on_entity_cloned, ---@param event EventData.on_entity_cloned
+function(event)
   local dst = event.destination
   if dst and dst.valid then
     core.sync_overlays(dst)
@@ -643,7 +673,8 @@ if defines.events.on_space_platform_built_entity then
   script.on_event(defines.events.on_space_platform_built_entity, handle_non_player_built)
 end
 
-script.on_event(defines.events.on_player_pipette, function(event)
+script.on_event(defines.events.on_player_pipette, ---@param event EventData.on_player_pipette
+function(event)
   local player = game.get_player(event.player_index)
   if not (player and player.valid) then return end
   storage.cursor_item_key = storage.cursor_item_key or {}
@@ -656,14 +687,16 @@ script.on_event(defines.events.on_player_pipette, function(event)
   guides.refresh_for_player(player)
 end)
 
-script.on_event(defines.events.on_selected_entity_changed, function(event)
+script.on_event(defines.events.on_selected_entity_changed, ---@param event EventData.on_selected_entity_changed
+function(event)
   local player = event.player_index and game.get_player(event.player_index)
   if player and player.valid then
     core.sync_hover_lines(player)
   end
 end)
 
-script.on_event(defines.events.on_entity_settings_pasted, function(event)
+script.on_event(defines.events.on_entity_settings_pasted, ---@param event EventData.on_entity_settings_pasted
+function(event)
   local player = game.get_player(event.player_index)
   core.handle_settings_paste(event.source, event.destination, player)
   if event.destination and event.destination.valid then
@@ -677,7 +710,8 @@ script.on_event(defines.events.on_entity_settings_pasted, function(event)
   end
 end)
 
-script.on_event(defines.events.on_player_cursor_stack_changed, function(event)
+script.on_event(defines.events.on_player_cursor_stack_changed, ---@param event EventData.on_player_cursor_stack_changed
+function(event)
   local player = game.get_player(event.player_index)
   if not (player and player.valid) then return end
 
@@ -743,7 +777,8 @@ script.on_event(defines.events.on_player_cursor_stack_changed, function(event)
   guides.refresh_for_player(player)
 end)
 
-script.on_event(defines.events.on_player_setup_blueprint, function(event)
+script.on_event(defines.events.on_player_setup_blueprint, ---@param event EventData.on_player_setup_blueprint
+function(event)
   local player = game.get_player(event.player_index)
   local bp = event.record or event.stack
   if (not (bp and bp.valid)) and player and player.valid then
@@ -757,7 +792,8 @@ script.on_event(defines.events.on_player_setup_blueprint, function(event)
   core.convert_blueprint_chiral_gtus(bp)
 end)
 
-script.on_event(defines.events.on_player_configured_blueprint, function(event)
+script.on_event(defines.events.on_player_configured_blueprint, ---@param event EventData.on_player_configured_blueprint
+function(event)
   local player = game.get_player(event.player_index)
   if not (player and player.valid) then return end
   local cs = player.cursor_stack
@@ -770,7 +806,8 @@ script.on_event(defines.events.on_player_configured_blueprint, function(event)
   end
 end)
 
-script.on_event(defines.events.on_player_rotated_entity, function(event)
+script.on_event(defines.events.on_player_rotated_entity, ---@param event EventData.on_player_rotated_entity
+function(event)
   local entity = event.entity
   local player = event.player_index and game.get_player(event.player_index)
   if entity and entity.valid then
@@ -801,7 +838,8 @@ script.on_event(defines.events.on_player_rotated_entity, function(event)
   end
 end)
 
-script.on_event(defines.events.on_player_flipped_entity, function(event)
+script.on_event(defines.events.on_player_flipped_entity, ---@param event EventData.on_player_flipped_entity
+function(event)
   local entity = event.entity
   if not (entity and entity.valid) then return end
   local player = event.player_index and game.get_player(event.player_index)
@@ -848,6 +886,7 @@ script.on_event(defines.events.on_player_flipped_entity, function(event)
   end
 end)
 
+---@param event EventData.on_player_mined_entity | EventData.on_robot_mined_entity | EventData.on_entity_died | script_raised_destroy
 local function handle_entity_removed(event)
   local entity = event.entity
   local ch_pos = nil
@@ -873,6 +912,7 @@ script.on_event(defines.events.on_robot_mined_entity, handle_entity_removed)
 script.on_event(defines.events.on_entity_died, handle_entity_removed)
 script.on_event(defines.events.script_raised_destroy, handle_entity_removed)
 
+---@param event EventData.on_marked_for_upgrade | EventData.on_cancelled_upgrade
 local function handle_upgrade_state_changed(event)
   local entity = event.entity
   if not (entity and entity.valid) then return end
@@ -889,7 +929,8 @@ end
 script.on_event(defines.events.on_marked_for_upgrade, handle_upgrade_state_changed)
 script.on_event(defines.events.on_cancelled_upgrade, handle_upgrade_state_changed)
 
-script.on_event(defines.events.on_player_flushed_fluid, function(event)
+script.on_event(defines.events.on_player_flushed_fluid, ---@param event EventData.on_player_flushed_fluid
+function(event)
   if event.entity and event.entity.valid and event.entity.surface and event.entity.surface.valid then
     guides.schedule_refresh_on_surface(event.entity.surface, nil)
     ensure_guide_tick()
@@ -902,7 +943,8 @@ script.on_event(defines.events.on_player_flushed_fluid, function(event)
   end
 end)
 
-script.on_event(defines.events.on_player_changed_surface, function(event)
+script.on_event(defines.events.on_player_changed_surface, ---@param event EventData.on_player_changed_surface
+function(event)
   local player = event.player_index and game.get_player(event.player_index)
   if player and player.valid then
     core.clear_hover_lines(player.index)
@@ -910,7 +952,8 @@ script.on_event(defines.events.on_player_changed_surface, function(event)
   end
 end)
 
-script.on_event(defines.events.on_player_controller_changed, function(event)
+script.on_event(defines.events.on_player_controller_changed, ---@param event EventData.on_player_controller_changed
+function(event)
   local player = event.player_index and game.get_player(event.player_index)
   if player and player.valid then
     core.clear_hover_lines(player.index)
@@ -918,7 +961,8 @@ script.on_event(defines.events.on_player_controller_changed, function(event)
   end
 end)
 
-script.on_event(defines.events.on_player_left_game, function(event)
+script.on_event(defines.events.on_player_left_game, ---@param event EventData.on_player_left_game
+function(event)
   guides.clear(event.player_index)
   core.clear_hover_lines(event.player_index)
   if storage.replaced_fc then storage.replaced_fc[event.player_index] = nil end
@@ -929,7 +973,8 @@ script.on_event(defines.events.on_player_left_game, function(event)
   if storage.pending_guide_refresh then storage.pending_guide_refresh[event.player_index] = nil end
 end)
 
-script.on_event(defines.events.on_player_removed, function(event)
+script.on_event(defines.events.on_player_removed, ---@param event EventData.on_player_removed
+function(event)
   guides.clear(event.player_index)
   core.clear_hover_lines(event.player_index)
   if storage.replaced then storage.replaced[event.player_index] = nil end
@@ -964,7 +1009,8 @@ script.on_nth_tick(30, function(event)
 end)
 
 if prototypes.custom_input["configurable-valves-switch"] then
-  script.on_event("configurable-valves-switch", function(event)
+  script.on_event("configurable-valves-switch", ---@param event CustomInputEvent
+  function(event)
     local player = game.get_player(event.player_index)
     if not (player and player.valid) then return end
     local target = player.selected
@@ -986,8 +1032,9 @@ end
 -- Commands & Remote Interface (Gated behind cfh-enable-dev-tools startup setting)
 -- =========================================================================
 
-if DEV_TOOLS_ENABLED then
-  commands.add_command("cfh-test", "Run Compact Fluid Handling tests (/cfh-test [filter|list])", function(cmd)
+if DEV_TOOLS_ENABLED and test_runner then
+  commands.add_command("cfh-test", "Run Compact Fluid Handling tests (/cfh-test [filter|list])", ---@param cmd CustomCommandData
+  function(cmd)
     local player = cmd.player_index and game.get_player(cmd.player_index)
     if player and player.valid and not player.admin then
       player.print("Admin privileges required to run /cfh-test.")
@@ -1018,7 +1065,8 @@ if DEV_TOOLS_ENABLED then
     end
   end)
 
-  commands.add_command("cfh-kit", "Give test kit of Compact Fluid Handling items", function(cmd)
+  commands.add_command("cfh-kit", "Give test kit of Compact Fluid Handling items", ---@param cmd CustomCommandData
+  function(cmd)
     local player = cmd.player_index and game.get_player(cmd.player_index)
     if not (player and player.valid) then return end
     if not player.admin then

@@ -2,6 +2,7 @@
 
 local shared = require("shared")
 
+---@type CFH.TestCase[]
 local cases = {}
 
 table.insert(cases, {
@@ -34,7 +35,7 @@ table.insert(cases, {
     end
 
     local item_proto = prototypes.item[shared.user_item_name(t1_id, "gtu")]
-    local proto_guard_ok = (shared.parse_item_name(item_proto) == nil)
+    local proto_guard_ok = (shared.parse_item_name(item_proto --[[@as any]]) == nil)
       and (shared.parse_item_name(item_proto and item_proto.name) ~= nil)
 
     local parse_ok = pe and pe.tier == t1_id and pe.kind == "gtu" and pe.mask == 7

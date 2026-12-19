@@ -39,6 +39,8 @@ local GRID_STEP = {
 
 M.DEFAULT_SEARCH_RADIUS = 32
 
+---@param player_index integer
+---@return CFH.GuideState
 local function get_player_store(player_index)
   storage.guides = storage.guides or {}
   local g = storage.guides[player_index]
@@ -49,6 +51,7 @@ local function get_player_store(player_index)
   return g
 end
 
+---@param player_index integer
 function M.clear(player_index)
   if not storage.guides then return end
   local g = storage.guides[player_index]
@@ -97,6 +100,8 @@ function M.clear_legacy_crossing_renders()
   end
 end
 
+---@param player LuaPlayer?
+---@return CFH.HeldConnector?
 function M.get_held_connector(player)
   if not (player and player.valid) then return nil end
   if player.is_cursor_blueprint() then return nil end
@@ -109,7 +114,11 @@ function M.get_held_connector(player)
     local cg = player.cursor_ghost
     if cg then
       local raw = (type(cg) == "string") and cg or cg.name
-      held_name = (type(raw) == "string") and raw or (raw and raw.name)
+      if type(raw) == "string" then
+        held_name = raw
+      elseif raw then
+        held_name = raw.name
+      end
     end
   end
 
@@ -142,12 +151,19 @@ function M.get_held_connector(player)
   return nil
 end
 
+---@param recent_set? table<string, integer>
+---@param surface_index uint
+---@param pos MapPosition
+---@return integer
 local function tile_recent_rank(recent_set, surface_index, pos)
   if not (recent_set and surface_index and pos) then return 0 end
   local tk = core.tile_key(surface_index, pos)
   return (tk and recent_set[tk]) or 0
 end
 
+---@param candidate LuaEntity?
+---@param exclude_entity? LuaEntity
+---@return boolean, string?
 local function is_fluid_entity_valid(candidate, exclude_entity)
   if not (candidate and candidate.valid and candidate ~= exclude_entity) then
     return false
@@ -166,11 +182,26 @@ local function is_fluid_entity_valid(candidate, exclude_entity)
   return false
 end
 
+---@param limit integer
+---@param dir defines.direction
+---@param opp_dir defines.direction
+---@param self_fluid? string
+---@param my_pref integer
+---@param my_rank integer
+---@param h_reach integer
+---@param dist integer
+---@param c_fluid? string
+---@param c_pref integer
+---@param c_rank integer
+---@param c_reach integer
+---@param best_perp_pref? integer
+---@param best_perp_rank? integer
+---@return integer
 local function resolve_conflict_clip_limit(limit, dir, opp_dir, self_fluid, my_pref, my_rank, h_reach, dist, c_fluid, c_pref, c_rank, c_reach, best_perp_pref, best_perp_rank)
   if not core.check_fluid_conflict(self_fluid, c_fluid) then
     return limit
   end
-  if best_perp_pref and (not core.is_higher_priority_score(c_pref, c_rank, best_perp_pref, best_perp_rank)) then
+  if best_perp_pref and best_perp_rank and (not core.is_higher_priority_score(c_pref, c_rank, best_perp_pref, best_perp_rank)) then
     return limit
   end
   local c_eff_reach = math.min(c_reach, h_reach)
@@ -185,6 +216,15 @@ local function resolve_conflict_clip_limit(limit, dir, opp_dir, self_fluid, my_p
   return math.min(limit, win_cap)
 end
 
+---@param surface LuaSurface
+---@param center_pos MapPosition
+---@param held CFH.HeldConnector
+---@param search_radius? number
+---@param exclude_entity? LuaEntity
+---@param recent_set? table<string, integer>
+---@param active_fluid? string
+---@param axis_filter? { tx: integer, ty: integer }
+---@return CFH.GuideSpec[], CFH.GuideProfile?
 function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_entity, recent_set, active_fluid, axis_filter)
   local specs = {}
   if not (surface and surface.valid and center_pos and held) then
@@ -312,7 +352,7 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
 
     local in_view = (ex >= view_min_x and ex <= view_max_x and ey >= view_min_y and ey <= view_max_y)
     local rank = 0
-    if recent_prefix then
+    if recent_prefix and recent_set then
       local tk = recent_prefix .. tostring(tx) .. ":" .. tostring(ty)
       rank = recent_set[tk] or 0
     end
@@ -323,7 +363,7 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
       if held_cat and pmeta.cat ~= held_cat then
         return
       end
-      local lm = pmeta.mask
+      local lm = pmeta.mask or 0
       if pmeta.mirror_sensitive and ent.mirroring then
         lm = shared.flip_mask_h(lm)
       end
@@ -805,6 +845,10 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
   return specs
 end
 
+---@param surface LuaSurface
+---@param specs CFH.GuideSpec[]
+---@param force LuaForce | string
+---@return LuaEntity[]
 function M.spawn_dummies(surface, specs, force)
   local dummies = {}
   if not (surface and surface.valid and specs) then
@@ -826,10 +870,15 @@ function M.spawn_dummies(surface, specs, force)
   return dummies
 end
 
+---@param pos MapPosition
+---@param dir defines.direction
+---@return string
 local function spec_key(pos, dir)
   return tostring(math.floor((pos.x or pos[1]) * 2)) .. ":" .. tostring(math.floor((pos.y or pos[2]) * 2)) .. ":" .. tostring(dir)
 end
 
+---@param held CFH.HeldConnector
+---@return string
 local function held_cache_key(held)
   if not held then return "nil" end
   local is_man = (held.parsed ~= nil and held.parsed.is_auto == false) and "M" or "A"
@@ -837,6 +886,9 @@ local function held_cache_key(held)
   return tostring(held.tier) .. ":" .. tostring(held.kind) .. ":" .. tostring(held.reach) .. ":" .. is_fc .. ":" .. is_man
 end
 
+---@param player LuaPlayer?
+---@param exclude_entity? LuaEntity
+---@param changed_pos? MapPosition
 function M.refresh_for_player(player, exclude_entity, changed_pos)
   if not (player and player.valid) then return end
   if storage.pending_guide_refresh then
@@ -856,7 +908,8 @@ function M.refresh_for_player(player, exclude_entity, changed_pos)
   end
 
   local force = player.force or "player"
-  local force_idx = (type(force) == "userdata" and force.index) or force
+  ---@type uint | string
+  local force_idx = player.force_index or (type(force) == "string" and force or "player")
   local g = get_player_store(player.index)
   if g.dummy_surface_index ~= surface.index or g.dummy_force_index ~= force_idx then
     M.clear(player.index)
@@ -975,6 +1028,9 @@ function M.refresh_for_player(player, exclude_entity, changed_pos)
   end
 end
 
+---@param g CFH.GuideState
+---@param changed_pos? MapPosition
+---@return boolean
 local function is_pos_in_player_range(g, changed_pos)
   if not (changed_pos and g and g.anchor) then
     return true
@@ -988,6 +1044,9 @@ local function is_pos_in_player_range(g, changed_pos)
   return abs(cx - g.anchor.x) <= margin and abs(cy - g.anchor.y) <= margin
 end
 
+---@param surface LuaSurface?
+---@param exclude_entity? LuaEntity
+---@param changed_pos? MapPosition
 function M.refresh_on_surface(surface, exclude_entity, changed_pos)
   if not (storage.guides and surface and surface.valid) then return end
   local sidx = surface.index
@@ -1003,6 +1062,8 @@ function M.refresh_on_surface(surface, exclude_entity, changed_pos)
   end
 end
 
+---@param player_index integer
+---@param changed_pos? MapPosition
 function M.schedule_refresh_for_player(player_index, changed_pos)
   if not player_index then return end
   storage.pending_guide_refresh = storage.pending_guide_refresh or {}
@@ -1034,6 +1095,8 @@ function M.schedule_refresh_for_player(player_index, changed_pos)
   end
 end
 
+---@param surface LuaSurface?
+---@param changed_pos? MapPosition
 function M.schedule_refresh_on_surface(surface, changed_pos)
   if not (storage.guides and surface and surface.valid) then return false end
   local sidx = surface.index
@@ -1047,6 +1110,7 @@ function M.schedule_refresh_on_surface(surface, changed_pos)
   return any_scheduled
 end
 
+---@return boolean
 function M.has_pending_refreshes()
   return storage.pending_guide_refresh ~= nil and next(storage.pending_guide_refresh) ~= nil
 end

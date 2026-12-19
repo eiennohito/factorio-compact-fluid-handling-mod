@@ -5,6 +5,7 @@ local core = require("scripts.core")
 local guides = require("scripts.guides")
 
 local D = defines.direction
+---@type CFH.TestCase[]
 local cases = {}
 
 table.insert(cases, {

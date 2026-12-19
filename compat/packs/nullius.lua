@@ -1,5 +1,6 @@
 -- Nullius compatibility pack descriptor.
 
+---@type CFH.CompatPack
 return {
   id = "nullius",
   name = "Nullius",

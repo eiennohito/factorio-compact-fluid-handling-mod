@@ -27,6 +27,7 @@ M.ISOLATE_PIPE_TIERS = isolate_tiers
 -- except when canonical alignment maps a single-bit or 2-bit mask to a specific dir.
 -- Here we mirror the compact-fluid-spike mapping for smooth player rotation (R)
 -- and blueprint compatibility.
+---@type table<CFH.BitMask, CFH.CanonicalEntry>
 M.CANONICAL_UG = {
   [0]  = { dir = D.north, local_mask = 0  },
   [1]  = { dir = D.north, local_mask = 1  },
@@ -47,6 +48,7 @@ M.CANONICAL_UG = {
 }
 
 -- Bit indices: 1=N (1), 2=E (2), 4=S (4), 8=W (8)
+---@type table<defines.direction, CFH.BitMask>
 M.DIR_TO_BIT = {
   [D.north] = 1,
   [D.east]  = 2,
@@ -54,6 +56,7 @@ M.DIR_TO_BIT = {
   [D.west]  = 8,
 }
 
+---@type table<CFH.BitMask, defines.direction>
 M.BIT_TO_DIR = {
   [1] = D.north,
   [2] = D.east,
@@ -61,8 +64,10 @@ M.BIT_TO_DIR = {
   [8] = D.west,
 }
 
+---@type defines.direction[]
 M.DIR_ORDER = { D.north, D.east, D.south, D.west }
 
+---@type table<defines.direction, integer>
 M.DIR_ORDER_INDEX = {
   [D.north] = 1,
   [D.east]  = 2,
@@ -70,6 +75,7 @@ M.DIR_ORDER_INDEX = {
   [D.west]  = 4,
 }
 
+---@type table<defines.direction, { x: number, y: number }>
 M.DIR_VECTOR = {
   [D.north] = { x = 0,  y = -1 },
   [D.east]  = { x = 1,  y = 0  },
@@ -79,6 +85,7 @@ M.DIR_VECTOR = {
 
 -- Per-direction GTU ground-plate shift (in tiles) to center the faux-45-degree socket
 -- under vanilla/modded pipe-to-ground ground flanges.
+---@type table<defines.direction, [number, number]>
 M.GTU_PLATE_SHIFT = {
   [D.north] = { 0, -4.0 / 64 },
   [D.east]  = { 0,  3.5 / 64 },
@@ -86,6 +93,8 @@ M.GTU_PLATE_SHIFT = {
   [D.west]  = { 0,  3.5 / 64 },
 }
 
+---@param dir defines.direction
+---@return defines.direction
 function M.opposite_dir(dir)
   if dir == D.north then return D.south end
   if dir == D.east  then return D.west  end
@@ -94,26 +103,42 @@ function M.opposite_dir(dir)
   return D.north
 end
 
+---@param dir defines.direction
+---@return CFH.BitMask
 function M.dir_to_bit(dir)
   return M.DIR_TO_BIT[dir] or 1
 end
 
+---@param mask CFH.BitMask
+---@param bit_val CFH.BitMask
+---@return boolean
 function M.has_bit(mask, bit_val)
   return bit32.band(mask, bit_val) ~= 0
 end
 
+---@param mask CFH.BitMask
+---@param bit_val CFH.BitMask
+---@return CFH.BitMask
 function M.set_bit(mask, bit_val)
   return bit32.bor(mask, bit_val)
 end
 
+---@param mask CFH.BitMask
+---@param bit_val CFH.BitMask
+---@return CFH.BitMask
 function M.clear_bit(mask, bit_val)
   return bit32.band(mask, bit32.bnot(bit_val))
 end
 
+---@param mask CFH.BitMask
+---@param bit_val CFH.BitMask
+---@return CFH.BitMask
 function M.toggle_bit(mask, bit_val)
   return bit32.bxor(mask, bit_val)
 end
 
+---@param mask CFH.BitMask
+---@return integer
 function M.mask_popcount(mask)
   local c = 0
   for i = 0, 3 do
@@ -125,6 +150,9 @@ function M.mask_popcount(mask)
 end
 
 -- Rotate a 4-bit N/E/S/W mask clockwise by `steps` 90-degree turns.
+---@param mask CFH.BitMask
+---@param steps integer
+---@return CFH.BitMask
 function M.rotate_mask_cw(mask, steps)
   local s = steps % 4
   if s < 0 then s = s + 4 end
@@ -140,6 +168,8 @@ function M.rotate_mask_cw(mask, steps)
   return res
 end
 
+---@param dir defines.direction
+---@return integer
 function M.dir_to_quarter_steps(dir)
   if dir == D.north then return 0 end
   if dir == D.east  then return 1 end
@@ -148,6 +178,7 @@ function M.dir_to_quarter_steps(dir)
   return 0
 end
 
+---@type table<CFH.BitMask, table<defines.direction, CFH.BitMask>>
 M.LOCAL_TO_WORLD = {}
 for lm = 0, 15 do
   M.LOCAL_TO_WORLD[lm] = {
@@ -158,6 +189,9 @@ for lm = 0, 15 do
   }
 end
 
+---@param local_mask CFH.BitMask
+---@param entity_dir defines.direction
+---@return CFH.BitMask
 function M.local_to_world(local_mask, entity_dir)
   local row = M.LOCAL_TO_WORLD[local_mask]
   if row then
@@ -169,10 +203,15 @@ function M.local_to_world(local_mask, entity_dir)
   return M.rotate_mask_cw(local_mask, M.dir_to_quarter_steps(entity_dir))
 end
 
+---@param world_mask CFH.BitMask
+---@param entity_dir defines.direction
+---@return CFH.BitMask
 function M.world_to_local(world_mask, entity_dir)
   return M.rotate_mask_cw(world_mask, -M.dir_to_quarter_steps(entity_dir))
 end
 
+---@param mask CFH.BitMask
+---@return CFH.BitMask
 function M.flip_mask_h(mask)
   -- Swap E (2) and W (8), preserve N (1) and S (4)
   local res = bit32.band(mask, 5)
@@ -181,6 +220,8 @@ function M.flip_mask_h(mask)
   return res
 end
 
+---@param mask CFH.BitMask
+---@return CFH.BitMask
 function M.flip_mask_v(mask)
   -- Swap N (1) and S (4), preserve E (2) and W (8)
   local res = bit32.band(mask, 10)
@@ -189,12 +230,16 @@ function M.flip_mask_v(mask)
   return res
 end
 
+---@param dir defines.direction
+---@return defines.direction
 function M.flip_dir_h(dir)
   if dir == D.east then return D.west end
   if dir == D.west then return D.east end
   return dir
 end
 
+---@param dir defines.direction
+---@return defines.direction
 function M.flip_dir_v(dir)
   if dir == D.north then return D.south end
   if dir == D.south then return D.north end
@@ -202,6 +247,7 @@ function M.flip_dir_v(dir)
 end
 
 -- Chiral GTU local masks (where E and W ports differ, so normal+UG pipe-to-ground has no reflection symmetry)
+---@type table<CFH.BitMask, boolean>
 M.CHIRAL_GTU_MASKS = {
   [2] = true,
   [3] = true,
@@ -213,10 +259,15 @@ M.CHIRAL_GTU_MASKS = {
   [13] = true,
 }
 
+---@param mask CFH.BitMask
+---@return boolean
 function M.is_chiral_gtu_mask(mask)
   return M.CHIRAL_GTU_MASKS[mask] == true
 end
 
+---@param kind CFH.ConnectorKind
+---@param world_mask? CFH.BitMask
+---@return CFH.CanonicalEntry
 function M.canonical_for_world_mask(kind, world_mask)
   local wm = bit32.band(world_mask or 0, 15)
   if kind == "gtu" then
@@ -231,15 +282,23 @@ end
 
 -- Scaled item cost for a given connector kind ("gtu" or "utu") and port mask.
 -- 0, 1, or 2 underground connections -> 1 item; 3 -> 2 items; 4 -> 3 items.
+---@param _kind? CFH.ConnectorKind
+---@param mask? CFH.BitMask
+---@return integer
 function M.item_cost(_kind, mask)
   local k = M.mask_popcount(mask or 0)
   return math.max(1, k - 1)
 end
 
 -- Active tiers from resolved compatibility pack
+---@type CFH.TierConfig[]
 M.TIERS = pack_config.tiers
+---@type table<string, CFH.TierConfig>
 M.TIER_MAP = pack_config.tier_map
 
+---@param tier_id string
+---@param kind CFH.ConnectorKind
+---@return integer
 function M.tier_distance(tier_id, kind)
   local t = M.TIER_MAP[tier_id]
   if not t then
@@ -258,6 +317,8 @@ for _, t in ipairs(M.TIERS) do
 end
 M.MAX_CFH_REACH = max_cfh_reach
 
+---@param tier_id? string
+---@return integer
 function M.tier_max_reach(tier_id)
   local t = tier_id and M.TIER_MAP[tier_id]
   if t then
@@ -269,30 +330,54 @@ end
 M.DEFAULT_GTU_LOCAL_MASK = 0 -- 0 underground ports (conservative default; surface port only)
 M.DEFAULT_UTU_LOCAL_MASK = 0 -- 0 underground ports (conservative default)
 
+---@param tier_id string
+---@param kind CFH.ConnectorKind
+---@return string
 function M.user_item_name(tier_id, kind)
   return M.MOD_PREFIX .. tier_id .. "-" .. kind
 end
 
+---@param tier_id string
+---@param kind CFH.ConnectorKind
+---@return string
 function M.auto_name(tier_id, kind)
   return M.MOD_PREFIX .. tier_id .. "-" .. kind .. "-auto"
 end
 
+---@param tier_id string
+---@param kind CFH.ConnectorKind
+---@param mask CFH.BitMask
+---@return string
 function M.entity_name(tier_id, kind, mask)
   return M.MOD_PREFIX .. tier_id .. "-" .. kind .. "-m" .. tostring(mask)
 end
 
+---@param tier_id string
+---@param kind CFH.ConnectorKind
+---@param mask CFH.BitMask
+---@return string
 function M.preview_name(tier_id, kind, mask)
   return M.MOD_PREFIX .. tier_id .. "-" .. kind .. "-m" .. tostring(mask) .. "-preview"
 end
 
+---@param tier_id string
+---@param mask CFH.BitMask
+---@return string
 function M.bp_entity_name(tier_id, mask)
   return M.MOD_PREFIX .. tier_id .. "-gtu-m" .. tostring(mask) .. "-bp"
 end
 
+---@param tier_id string
+---@param kind CFH.ConnectorKind
+---@param mask CFH.BitMask
+---@return string
 function M.cursor_item_name(tier_id, kind, mask)
   return M.MOD_PREFIX .. tier_id .. "-" .. kind .. "-m" .. tostring(mask) .. "-cursor"
 end
 
+---@param tier_id? string
+---@param dist? number
+---@return string
 function M.guide_ray_name(tier_id, dist)
   local d = math.max(1, math.floor(dist or 1))
   if M.ISOLATE_PIPE_TIERS and tier_id and M.TIER_MAP[tier_id] then
@@ -303,6 +388,8 @@ function M.guide_ray_name(tier_id, dist)
   return M.MOD_PREFIX .. "guide-d" .. tostring(d)
 end
 
+---@param tier_id? string
+---@return string
 function M.tier_connection_category(tier_id)
   if not M.ISOLATE_PIPE_TIERS then
     return "default"
@@ -311,6 +398,8 @@ function M.tier_connection_category(tier_id)
   return (t and t.connection_category) or "default"
 end
 
+---@param tier_id? string
+---@return string
 function M.tier_guide_category(tier_id)
   if not M.ISOLATE_PIPE_TIERS then
     return "cfh-guide"
@@ -321,6 +410,7 @@ function M.tier_guide_category(tier_id)
   return M.PACK_CONFIG.defaults.default_guide_category
 end
 
+---@return string[]
 function M.all_custom_tier_categories()
   local cats = {}
   local seen = {}
@@ -334,6 +424,7 @@ function M.all_custom_tier_categories()
   return cats
 end
 
+---@return string[]
 function M.all_tier_connection_categories()
   local override = M.PACK_CONFIG.defaults.cross_tier_categories
   if override and #override > 0 then
@@ -355,10 +446,14 @@ function M.all_tier_connection_categories()
   return cats
 end
 
+---@param spec? CFH.PumpConfig | CFH.ValveConfig
+---@return boolean
 function M.flow_control_is_cross_tier(spec)
   return not (spec and spec.connection_category)
 end
 
+---@param spec? CFH.PumpConfig | CFH.ValveConfig
+---@return string
 function M.flow_control_home_category(spec)
   if not M.ISOLATE_PIPE_TIERS then
     return "default"
@@ -369,6 +464,8 @@ function M.flow_control_home_category(spec)
   return M.tier_connection_category(spec and spec.tier_id)
 end
 
+---@param spec? CFH.PumpConfig | CFH.ValveConfig
+---@return string
 function M.flow_control_guide_category(spec)
   if not M.ISOLATE_PIPE_TIERS then
     return "cfh-guide"
@@ -379,12 +476,15 @@ function M.flow_control_guide_category(spec)
   return "cfh-guide"
 end
 
+---@type string[]
 M.CROSS_TIER_CATEGORIES = M.ISOLATE_PIPE_TIERS and M.all_tier_connection_categories() or { "default" }
+---@type table<string, integer>
 M.CATEGORY_TO_INDEX = {}
 for i, c in ipairs(M.CROSS_TIER_CATEGORIES) do
   M.CATEGORY_TO_INDEX[c] = i
 end
 
+---@type table<string, CFH.ParsedEntity | false>
 local PARSE_ENTITY_CACHE = {}
 
 -- Parse connector entity names:
@@ -392,6 +492,8 @@ local PARSE_ENTITY_CACHE = {}
 --   "cfh-<tier>-<gtu|utu>-m<mask>" -> { tier, kind, mask, is_auto = false }
 --   "cfh-<tier>-<gtu|utu>-m<mask>-preview" -> { tier, kind, mask, is_preview = true }
 --   "cfh-<tier>-gtu-m<mask>-bp" -> { tier, kind = "gtu", mask, is_bp = true }
+---@param name? string
+---@return CFH.ParsedEntity?
 function M.parse_entity_name(name)
   if type(name) ~= "string" then return nil end
   local cached = PARSE_ENTITY_CACHE[name]
@@ -437,6 +539,8 @@ end
 -- Parse item names placed in cursor:
 --   "cfh-<tier>-<gtu|utu>" -> { tier, kind, user_item = name }
 --   "cfh-<tier>-<gtu|utu>-m<mask>-cursor" -> { tier, kind, mask, user_item = ... }
+---@param name? string
+---@return CFH.ParsedItem?
 function M.parse_item_name(name)
   if type(name) ~= "string" then return nil end
   local tier, kind = name:match("^cfh%-([a-z0-9]+)%-(gtu)$")
@@ -467,6 +571,8 @@ function M.parse_item_name(name)
   return nil
 end
 
+---@param name? string
+---@return boolean
 function M.is_transient_entity(name)
   if type(name) ~= "string" then return false end
   if name:match("^cfh%-guide%-") then return true end
@@ -474,17 +580,28 @@ function M.is_transient_entity(name)
   return false
 end
 
+---@type CFH.PumpConfig[]
 M.PUMPS = pack_config.pumps
+---@type table<string, CFH.PumpConfig>
 M.PUMP_MAP = {}
 for _, p in ipairs(M.PUMPS) do
   M.PUMP_MAP[p.name] = p
 end
 
+---@type CFH.ValveConfig?
 M.VALVE = pack_config.valve
+---@type boolean
 M.HAS_UG_VALVE = (M.VALVE ~= nil)
+---@type string
 M.VALVE_NAME = (M.VALVE and M.VALVE.name) or "cfh-ug-one-way-valve"
+---@type integer
 M.VALVE_DISTANCE = (M.VALVE and M.VALVE.distance) or 0
 
+---@param base_name string
+---@param in_cat? string
+---@param out_cat? string
+---@param is_cv? boolean
+---@return string
 function M.flow_control_variant_name(base_name, in_cat, out_cat, is_cv)
   local spec = M.PUMP_MAP[base_name] or (M.VALVE and M.VALVE.name == base_name and M.VALVE) or nil
   local home_cat = M.flow_control_home_category(spec)
@@ -499,6 +616,8 @@ function M.flow_control_variant_name(base_name, in_cat, out_cat, is_cv)
   return base_name .. "-c" .. tostring(M.CATEGORY_TO_INDEX[ic]) .. "-" .. tostring(M.CATEGORY_TO_INDEX[oc]) .. (is_cv and "-cv" or "")
 end
 
+---@param spec CFH.PumpConfig | CFH.ValveConfig
+---@return CFH.FlowControlVariant[]
 function M.flow_control_variants(spec)
   local home_cat = M.flow_control_home_category(spec)
   if not (M.ISOLATE_PIPE_TIERS and M.flow_control_is_cross_tier(spec) and #M.CROSS_TIER_CATEGORIES > 1) then
@@ -531,13 +650,21 @@ function M.flow_control_variants(spec)
   return out
 end
 
+---@type table<string, CFH.FlowControlSpec>
 M.PUMP_NAMES = {}
+---@type table<string, string>
 M.PUMP_TO_CV = {}
+---@type table<string, string>
 M.CV_TO_PUMP = {}
+---@type table<string, string?>
 M.CV_PUMP_GAUGE_BASE = {}
+---@type table<string, CFH.FlowControlSpec>
 M.VALVE_NAMES = {}
+---@type table<string, CFH.FlowControlItemSpec>
 M.FLOW_CONTROL_ITEMS = {}
+---@type table<string, CFH.FlowControlSpec>
 M.FLOW_CONTROL_SPEC = {}
+---@type table<string, string>
 M.FLOW_CONTROL_BASE = {}
 
 for _, p in ipairs(M.PUMPS) do
@@ -617,15 +744,20 @@ if M.VALVE then
   }
 end
 
+---@type table<string, CFH.FlowControlItemSpec>
 M.FLOW_CONTROL_AUTO_TO_REAL = {}
 for _, spec in pairs(M.FLOW_CONTROL_ITEMS) do
   M.FLOW_CONTROL_AUTO_TO_REAL[spec.auto] = spec
 end
 
+---@param name? string
+---@return string?
 function M.flow_control_base_name(name)
   return name and M.FLOW_CONTROL_BASE[name] or nil
 end
 
+---@param name? string
+---@return boolean
 function M.is_flow_control_entity(name)
   if not name then return false end
   return M.FLOW_CONTROL_SPEC[name] ~= nil

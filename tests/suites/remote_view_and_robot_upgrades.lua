@@ -4,6 +4,7 @@ local shared = require("shared")
 local core = require("scripts.core")
 
 local D = defines.direction
+---@type CFH.TestCase[]
 local cases = {}
 
 table.insert(cases, {
@@ -50,14 +51,14 @@ table.insert(cases, {
     local gs1, gok1 = core.mutate_entity(g_single, 8, remote_p)
     local tgt1 = (gs1 and gs1.valid and gs1.to_be_upgraded()) and gs1.get_upgrade_target() or nil
     local ov1 = (gs1 and gs1.valid and gs1.unit_number and storage.overlays) and storage.overlays[gs1.unit_number] or nil
-    local queue_ok = gok1 and (gs1 == g_single) and gs1.to_be_upgraded()
+    local queue_ok = gok1 and (gs1 == g_single) and gs1 ~= nil and gs1.to_be_upgraded()
       and tgt1 ~= nil and (tgt1.name == shared.entity_name(t1_id, "gtu", 11))
       and (ov1 ~= nil and #ov1 >= 2)
       and (r_inv.get_item_count(gtu_item) == 10)
 
     local gs2, gok2 = core.mutate_entity(g_single, 4, remote_p)
     local tgt2 = (gs2 and gs2.valid and gs2.to_be_upgraded()) and gs2.get_upgrade_target() or nil
-    local chain_ok = gok2 and (gs2 == g_single) and gs2.to_be_upgraded()
+    local chain_ok = gok2 and (gs2 == g_single) and gs2 ~= nil and gs2.to_be_upgraded()
       and tgt2 ~= nil and (tgt2.name == shared.entity_name(t1_id, "gtu", 15))
 
     local _, gok3 = core.mutate_entity(g_single, 4, remote_p)

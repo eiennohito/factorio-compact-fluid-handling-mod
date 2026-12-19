@@ -4,6 +4,7 @@ local shared = require("shared")
 local core = require("scripts.core")
 
 local D = defines.direction
+---@type CFH.TestCase[]
 local cases = {}
 
 table.insert(cases, {
@@ -118,7 +119,16 @@ table.insert(cases, {
     player.cursor_ghost = gtu_cursor
     core.restore_cursor_to_user_item(player, { tier = t1_id, kind = "gtu", is_auto = false, mask = 3, user_item = gtu_item })
     local cg = player.cursor_ghost
-    local cg_name = cg and (type(cg) == "string" and cg or (type(cg.name) == "string" and cg.name or (cg.name and cg.name.name))) or nil
+    local cg_name = nil
+    if cg then
+      if type(cg) == "string" then
+        cg_name = cg
+      elseif type(cg.name) == "string" then
+        cg_name = cg.name
+      elseif cg.name then
+        cg_name = cg.name.name
+      end
+    end
     local ghost_ok = (core.count_player_item(player, gtu_item) == 0) and (not cs.valid_for_read) and (cg_name == gtu_item)
 
     inv.clear()
@@ -208,9 +218,9 @@ table.insert(cases, {
         quality = "uncommon",
       })
       local qp_swapped, qp_ch = core.toggle_pump_cv_mode(qp, player)
-      pump_q_ok = qp_ch and qp_swapped and qp_swapped.valid
+      pump_q_ok = (qp_ch and qp_swapped and qp_swapped.valid
         and (qp_swapped.name == "cfh-ug-small-pump-1-cv")
-        and (core.entity_quality(qp_swapped) == "uncommon")
+        and (core.entity_quality(qp_swapped) == "uncommon")) == true
     end
 
     local ok = (norm_rejected == false) and unc_spent and unc_refunded and pump_q_ok

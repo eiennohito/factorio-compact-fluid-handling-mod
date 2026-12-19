@@ -5,6 +5,7 @@ local core = require("scripts.core")
 local guides = require("scripts.guides")
 
 local D = defines.direction
+---@type CFH.TestCase[]
 local cases = {}
 
 table.insert(cases, {
@@ -24,12 +25,13 @@ table.insert(cases, {
       local v_proto = prototypes.entity[shared.VALVE_NAME]
       actual_rate = v_proto and v_proto.get_valve_flow_rate() or -1
       local setting_rate = settings.startup["cfh-ug-valve-flow-rate"] and settings.startup["cfh-ug-valve-flow-rate"].value or 0
+      ---@type number
       local exp_rate = 5
       local src_valve = shared.VALVE and shared.VALVE.source_valve
       if setting_rate > 0 then
         exp_rate = setting_rate / 60
       elseif src_valve and prototypes.entity[src_valve] then
-        exp_rate = prototypes.entity[src_valve].get_valve_flow_rate()
+        exp_rate = prototypes.entity[src_valve].get_valve_flow_rate() or 5
       elseif shared.VALVE and shared.VALVE.default_flow_rate then
         exp_rate = shared.VALVE.default_flow_rate
       end
@@ -105,13 +107,14 @@ table.insert(cases, {
 
       local st_top, st_one, st_back = false, false, false
       if cb1 then
+        ---@cast cb1 LuaPumpControlBehavior
         cb1.circuit_condition = { comparator = "<", first_signal = { type = "virtual", name = "signal-O" }, constant = 20 }
         lone_pump = core.toggle_pump_cv_mode(lone_pump, player)
-        st_top = lone_pump and lone_pump.valid and (lone_pump.name == "cfh-ug-small-pump-1-cv")
+        st_top = (lone_pump and lone_pump.valid and (lone_pump.name == "cfh-ug-small-pump-1-cv")) == true
 
         cb1.circuit_condition = { comparator = ">", first_signal = { type = "virtual", name = "signal-I" }, second_signal = { type = "virtual", name = "signal-O" } }
         lone_pump = core.toggle_pump_cv_mode(lone_pump, player)
-        st_one = lone_pump and lone_pump.valid and storage.cv_pump_was_one_way and (storage.cv_pump_was_one_way[lone_pump.unit_number] == true)
+        st_one = (lone_pump and lone_pump.valid and storage.cv_pump_was_one_way and (storage.cv_pump_was_one_way[lone_pump.unit_number] == true)) == true
 
         cb1.circuit_condition = { comparator = ">", first_signal = { type = "virtual", name = "signal-I" }, constant = 80 }
         lone_pump = core.toggle_pump_cv_mode(lone_pump, player)
@@ -119,10 +122,10 @@ table.insert(cases, {
         local g2 = surface.find_entity("cfh-ug-pump-gauge-1-output", { 6.5, 0.5 })
         local tc1 = surface.find_entity("valves-tiny-combinator-input", { 6.5, 0.5 })
         local tc2 = surface.find_entity("valves-tiny-combinator-output", { 6.5, 0.5 })
-        st_back = lone_pump and lone_pump.valid and (lone_pump.name == "cfh-ug-small-pump-1")
-          and (g1 == nil) and (g2 == nil) and (tc1 == nil) and (tc2 == nil)
+        st_back = (lone_pump and lone_pump.valid and (lone_pump.name == "cfh-ug-small-pump-1")
+          and (g1 == nil) and (g2 == nil) and (tc1 == nil) and (tc2 == nil)) == true
       end
-      cv_cycle_ok = st_ov and st_top and st_one and st_back
+      cv_cycle_ok = (st_ov and st_top and st_one and st_back) == true
     end
 
     local ok = default_plain_ok and pump_guide_ok and cv_cycle_ok
@@ -181,6 +184,7 @@ table.insert(cases, {
     else
       local cb = lp.get_control_behavior()
       if cb then
+        ---@cast cb LuaPumpControlBehavior
         cb.circuit_condition = { comparator = ">", first_signal = { type = "virtual", name = "signal-I" }, second_signal = { type = "virtual", name = "signal-O" } }
       end
       lp = core.toggle_pump_cv_mode(lp, player)
@@ -337,7 +341,7 @@ table.insert(cases, {
 
     cs.set_stack({ name = "cfh-ug-small-pump-1", count = 1 })
     local held_p1 = guides.get_held_connector(player)
-    local p1_specs = guides.build_dummy_specs(surface, { x = 18.5, y = 3.5 }, held_p1, 24, nil, nil, nil)
+    local p1_specs = held_p1 and guides.build_dummy_specs(surface, { x = 18.5, y = 3.5 }, held_p1, 24, nil, nil, nil) or {}
     cs.clear()
 
     local d_open = ctx.specs_for(p1_specs, open_gtu.position)
@@ -360,7 +364,7 @@ table.insert(cases, {
     if shared.HAS_UG_VALVE then
       cs.set_stack({ name = shared.VALVE_NAME, count = 1 })
       local held_v = guides.get_held_connector(player)
-      local v_specs = guides.build_dummy_specs(surface, { x = 5.5, y = 3.5 }, held_v, 16, nil, nil, nil)
+      local v_specs = held_v and guides.build_dummy_specs(surface, { x = 5.5, y = 3.5 }, held_v, 16, nil, nil, nil) or {}
       cs.clear()
       local dv_open = ctx.specs_for(v_specs, open_gtu.position)
       guides_valve_ok = (dv_open[D.south] == 5) and (dv_open[D.west] == nil)
@@ -390,7 +394,7 @@ table.insert(cases, {
         local gn3 = surface.create_entity({ name = shared.entity_name(t3_id, "gtu", 4), position = { 51.5, 0.5 }, direction = D.north, force = "player" })
         cs.set_stack({ name = "cfh-ug-small-pump-2", count = 1 })
         local held_p2 = guides.get_held_connector(player)
-        local p2_specs = guides.build_dummy_specs(surface, { x = 48.5, y = 0.5 }, held_p2, 16, nil, nil, nil)
+        local p2_specs = held_p2 and guides.build_dummy_specs(surface, { x = 48.5, y = 0.5 }, held_p2, 16, nil, nil, nil) or {}
         cs.clear()
         local dn1 = ctx.specs_for(p2_specs, gn1.position)
         local dn2 = ctx.specs_for(p2_specs, gn2.position)
@@ -662,6 +666,7 @@ table.insert(cases, {
 
       local exp_name = shared.flow_control_variant_name(target_p_cfg.name, fcs.in_cat, fcs.out_cat, true)
       local new_cb = p_new and p_new.valid and p_new.get_control_behavior()
+      ---@cast new_cb LuaPumpControlBehavior?
       local new_cond = new_cb and new_cb.circuit_condition
       local new_flt = p_new and p_new.valid and p_new.get_fluid_filter(1)
       local new_red = p_new and p_new.valid and p_new.get_wire_connector(defines.wire_connector_id.circuit_red, false)
@@ -677,13 +682,13 @@ table.insert(cases, {
         end
       end
 
-      repl_ok = p_new and p_new.valid
+      repl_ok = (p_new and p_new.valid
         and (p_new.name == exp_name)
         and (new_cb and new_cb.circuit_enable_disable == true)
         and (new_cond and new_cond.comparator == ">" and new_cond.first_signal and new_cond.first_signal.name == "signal-I" and new_cond.second_signal and new_cond.second_signal.name == "signal-O")
         and ((not ctx.FLUID_A) or (new_flt and new_flt.name == ctx.FLUID_A))
         and red_wired
-        and (#tc_in == 1) and (#tc_out == 1)
+        and (#tc_in == 1) and (#tc_out == 1)) == true
     end
 
     local ok = up_ok and down_ok and repl_ok

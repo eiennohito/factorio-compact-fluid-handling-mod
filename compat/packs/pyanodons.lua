@@ -1,5 +1,6 @@
 -- Pyanodons (pyindustry + optional pycoalprocessing / pyhightech) compatibility pack descriptor.
 
+---@type CFH.CompatPack
 return {
   id = "pyanodons",
   name = "Pyanodons",

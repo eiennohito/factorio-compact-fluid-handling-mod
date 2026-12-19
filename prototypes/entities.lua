@@ -10,6 +10,8 @@ local CFH_ICON_DRAW_SPEC = { scale = 0.36, shift = { 0, 10.5 / 64 } }
 local HAS_SE = (mods and mods["space-exploration"] ~= nil)
 local HIDDEN_ORDER_PREFIX = (shared.PACK_CONFIG.defaults.guide_order_prefix == "cube") and "cube-" or ""
 
+---@param str string
+---@return string
 local function hidden_order(str)
   return HIDDEN_ORDER_PREFIX .. str
 end
@@ -21,6 +23,13 @@ data:extend({
   },
 })
 
+---@param kind CFH.ConnectorKind
+---@param local_mask CFH.BitMask
+---@param ug_distance integer
+---@param ug_category? string
+---@param normal_category? string
+---@param flow_dir? string
+---@return table[]
 local function build_pipe_connections(kind, local_mask, ug_distance, ug_category, normal_category, flow_dir)
   local conns = {}
   if kind == "gtu" then
@@ -57,10 +66,23 @@ local function build_pipe_connections(kind, local_mask, ug_distance, ug_category
   return conns
 end
 
+---@param kind CFH.ConnectorKind
+---@param local_mask CFH.BitMask
+---@param ug_distance integer
+---@param ug_category? string
+---@param normal_category? string
+---@return table[]
 local function build_furnace_pipe_connections(kind, local_mask, ug_distance, ug_category, normal_category)
   return build_pipe_connections(kind, local_mask, ug_distance, ug_category, normal_category, "input-output")
 end
 
+---@param gname string
+---@param base_ptg table
+---@param reach integer
+---@param volume? number
+---@param order_str? string
+---@param guide_cat? string
+---@return table
 local function make_guide_entity(gname, base_ptg, reach, volume, order_str, guide_cat)
   local guide = util.table.deepcopy(base_ptg)
   guide.name = gname
@@ -125,11 +147,24 @@ for _, t in ipairs(shared.TIERS) do
   end
 end
 
+---@param tier CFH.TierConfig
+---@return table
 local function clone_base_pipe_to_ground(tier)
   local src = data.raw["pipe-to-ground"][tier.source_pipe] or data.raw["pipe-to-ground"]["pipe-to-ground"]
   return util.table.deepcopy(src)
 end
 
+---@param base_tank table
+---@param base_ptg table
+---@param tier CFH.TierConfig
+---@param kind CFH.ConnectorKind
+---@param local_mask CFH.BitMask
+---@param ug_mask CFH.BitMask
+---@param reach integer
+---@param icons table[]
+---@param guide_cat string
+---@param tier_cat string
+---@return table
 local function make_cursor_tank(base_tank, base_ptg, tier, kind, local_mask, ug_mask, reach, icons, guide_cat, tier_cat)
   local t = util.table.deepcopy(base_tank)
   t.type = "storage-tank"
@@ -170,6 +205,10 @@ local function make_cursor_tank(base_tank, base_ptg, tier, kind, local_mask, ug_
   return t
 end
 
+---@param kind CFH.ConnectorKind
+---@param tier_id string
+---@param mask CFH.BitMask
+---@return LocalisedString
 local function variant_localised_name(kind, tier_id, mask)
   local kind_loc_key = (kind == "gtu") and "entity-name.cfh-gtu" or "entity-name.cfh-utu"
   return {
@@ -179,6 +218,17 @@ local function variant_localised_name(kind, tier_id, mask)
   }
 end
 
+---@param base_ptg table
+---@param tier CFH.TierConfig
+---@param mask CFH.BitMask
+---@param reach integer
+---@param icons table[]
+---@param ug_cat string
+---@param tier_cat string
+---@param name string
+---@param cost integer
+---@param user_item string
+---@return table
 local function make_chiral_gtu_furnace(base_ptg, tier, mask, reach, icons, ug_cat, tier_cat, name, cost, user_item)
   local covers = base_ptg.fluid_box and base_ptg.fluid_box.pipe_covers
   local auto_name = shared.auto_name(tier.id, "gtu")
@@ -244,6 +294,8 @@ local function make_chiral_gtu_furnace(base_ptg, tier, mask, reach, icons, ug_ca
   return f
 end
 
+---@param tier CFH.TierConfig
+---@param next_tier? CFH.TierConfig
 local function make_connector_variants(tier, next_tier)
   local kind_configs = { "gtu", "utu" }
   local entities = {}
@@ -451,6 +503,12 @@ end
 
 local has_cv = mods["configurable-valves"] ~= nil
 
+---@param gauge_name string
+---@param is_input boolean
+---@param reach integer
+---@param order_str string
+---@param ug_cat? string
+---@return table
 local function create_hidden_pump_gauge(gauge_name, is_input, reach, order_str, ug_cat)
   local base_tank = util.table.deepcopy(data.raw["storage-tank"]["storage-tank"])
   local pipe_conns
@@ -559,6 +617,8 @@ local function create_hidden_pump_gauge(gauge_name, is_input, reach, order_str, 
   return base_tank
 end
 
+---@param opts table
+---@return table
 local function make_flow_control_cursor_tank(opts)
   local base_tank = util.table.deepcopy(data.raw["storage-tank"]["storage-tank"])
   base_tank.name = opts.auto_name
@@ -609,6 +669,7 @@ local function make_flow_control_cursor_tank(opts)
   return base_tank
 end
 
+---@param cfg CFH.PumpConfig
 local function make_ug_pump(cfg)
   local src_pump = data.raw.pump[cfg.source_pump] or data.raw.pump["pump"]
   local guide_cat = shared.flow_control_guide_category(cfg)
@@ -765,8 +826,8 @@ local function make_ug_pump(cfg)
 end
 
 -- Underground One-Way Valve
-if shared.VALVE then
-  local vcfg = shared.VALVE
+local vcfg = shared.VALVE
+if vcfg then
   local valve_guide_cat = shared.flow_control_guide_category(vcfg)
   local valve_icons = sprites.make_valve_icons(vcfg.plate_tint, vcfg.trim_tint)
   local valve_anims = sprites.make_valve_animations(vcfg.plate_tint, vcfg.trim_tint, nil, vcfg.regular_pipe_name)

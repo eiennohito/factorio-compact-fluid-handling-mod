@@ -6,6 +6,7 @@ local manifest = require("tests.manifest")
 
 local M = {}
 
+---@return CFH.TestSuite[]
 local function load_suites()
   local suites = {}
   local seen_suites = {}
@@ -48,6 +49,7 @@ local function trim(s)
   return out
 end
 
+---@return { name: string, description: string, cases: { name: string, description: string }[] }[]
 function M.list()
   local out = {}
   for _, suite in ipairs(get_suites()) do
@@ -64,6 +66,7 @@ function M.list()
   return out
 end
 
+---@return string
 function M.format_list()
   local lines = {}
   local suite_cnt = 0
@@ -80,6 +83,8 @@ function M.format_list()
   return table.concat(lines, "\n")
 end
 
+---@param filter? string
+---@return boolean, CFH.TestResult[]
 function M.run(filter)
   local norm_filter = trim(filter)
   local suites = get_suites()

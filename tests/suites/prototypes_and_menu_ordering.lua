@@ -4,6 +4,7 @@ local compat = require("compat.init")
 local shared = require("shared")
 
 local D = defines.direction
+---@type CFH.TestCase[]
 local cases = {}
 
 table.insert(cases, {

@@ -4,6 +4,7 @@ local shared = require("shared")
 local core = require("scripts.core")
 
 local D = defines.direction
+---@type CFH.TestCase[]
 local cases = {}
 
 table.insert(cases, {
@@ -161,13 +162,13 @@ table.insert(cases, {
     })
     local bp_conv = core.convert_blueprint_chiral_gtus(bp_inv[1])
     local bp_ents = bp_inv[1].get_blueprint_entities()
-    local bp_ok = bp_conv and (type(bp_ents) == "table") and (#bp_ents == 5)
+    local bp_ok = bp_conv and bp_ents ~= nil and (#bp_ents == 5)
       and (bp_ents[1].name == shared.bp_entity_name(t1_id, 3))
       and (bp_ents[2].name == shared.bp_entity_name(t1_id, 7))
       and (bp_ents[3].name == shared.entity_name(t1_id, "gtu", 4))
       and (bp_ents[4].name == shared.entity_name(t1_id, "utu", 3))
       and (bp_ents[5].name == shared.entity_name(t1_id, "utu", 11))
-    if bp_ok then
+    if bp_ok and bp_ents then
       for _, be in ipairs(bp_ents) do
         local p = prototypes.entity[be.name]
         if not (p and p.allows_flipping) then
@@ -307,7 +308,7 @@ table.insert(cases, {
       local cv_gh_auto = surface.create_entity({ name = "cfh-ug-small-pump-1-auto", position = { 10.5, 0.5 }, direction = D.north, force = "player" })
       local cv_rev = core.replace_flow_control_auto(cv_gh_auto, player, { ghost_name = "cfh-ug-small-pump-1-cv", dir = D.east })
       local g_in = surface.find_entity("cfh-ug-pump-gauge-1-input", { 10.5, 0.5 })
-      cv_rev_ok = cv_rev and cv_rev.valid and (cv_rev.name == "cfh-ug-small-pump-1-cv") and (cv_rev.direction == D.east) and (g_in ~= nil)
+      cv_rev_ok = (cv_rev and cv_rev.valid and (cv_rev.name == "cfh-ug-small-pump-1-cv") and (cv_rev.direction == D.east) and (g_in ~= nil)) == true
     end
 
     local ok = rb_ok and rev_ok and cv_rev_ok

@@ -4,6 +4,7 @@ local shared = require("shared")
 local core = require("scripts.core")
 
 local D = defines.direction
+---@type CFH.TestCase[]
 local cases = {}
 
 table.insert(cases, {
@@ -124,11 +125,12 @@ table.insert(cases, {
     e.health = e.max_health * 0.5
     local e_tog = core.mutate_entity(e, 2, player)
     local r1 = core.get_health_ratio(e_tog)
-    local e_up = core.replace_connector(e_tog, t2_id, "gtu", core.get_connector_world_mask(e_tog), e_tog.direction)
+    local e_up = (e_tog and e_tog.valid) and core.replace_connector(e_tog, t2_id, "gtu", core.get_connector_world_mask(e_tog), e_tog.direction) or nil
     core.set_health_ratio(e_up, r1)
     local r2 = core.get_health_ratio(e_up)
-    local ok = math.abs(r1 - 0.5) < 0.05 and math.abs(r2 - 0.5) < 0.05 and (e_up.max_health == t2.max_health)
-    return ok, string.format("r1=%.2f r2=%.2f max_hp=%s", r1, r2, tostring(e_up.max_health))
+    local max_hp = (e_up and e_up.valid) and e_up.max_health or -1
+    local ok = math.abs(r1 - 0.5) < 0.05 and math.abs(r2 - 0.5) < 0.05 and (max_hp == t2.max_health)
+    return ok, string.format("r1=%.2f r2=%.2f max_hp=%s", r1, r2, tostring(max_hp))
   end,
 })
 

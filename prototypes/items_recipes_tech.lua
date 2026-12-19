@@ -9,6 +9,9 @@ local techs = {}
 
 local defaults = shared.PACK_CONFIG.defaults
 
+---@param name string
+---@param rspec CFH.RecipeSpec
+---@return table
 local function build_recipe(name, rspec)
   local r = {
     type = "recipe",
@@ -83,8 +86,8 @@ for idx, tier in ipairs(shared.TIERS) do
     table.insert(recipes, build_recipe(utu_item, tier.recipes.utu))
   end
 
-  if tier.tech then
-    local tspec = tier.tech
+  local tspec = tier.tech
+  if tspec then
     local effects = {
       { type = "unlock-recipe", recipe = gtu_item },
       { type = "unlock-recipe", recipe = utu_item },
@@ -130,8 +133,8 @@ for idx, tier in ipairs(shared.TIERS) do
   end
 end
 
-if shared.VALVE then
-  local vcfg = shared.VALVE
+local vcfg = shared.VALVE
+if vcfg then
   table.insert(items, {
     type = "item",
     name = vcfg.name,

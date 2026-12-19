@@ -4,6 +4,8 @@
 local compat = require("compat.init")
 local shared = require("shared")
 
+---@param tech_name? string
+---@param recipe_name string
 local function add_recipe_unlock(tech_name, recipe_name)
   local tech = tech_name and data.raw.technology and data.raw.technology[tech_name]
   if not tech then return end
@@ -16,6 +18,8 @@ local function add_recipe_unlock(tech_name, recipe_name)
   table.insert(tech.effects, { type = "unlock-recipe", recipe = recipe_name })
 end
 
+---@param src_ptg? table
+---@return table?
 local function extract_ug_collision_mask(src_ptg)
   if src_ptg and src_ptg.fluid_box and src_ptg.fluid_box.pipe_connections then
     for _, pc in ipairs(src_ptg.fluid_box.pipe_connections) do
@@ -37,6 +41,8 @@ local function extract_ug_collision_mask(src_ptg)
   return nil
 end
 
+---@param fb? table
+---@param mask? table
 local function apply_ug_collision_mask(fb, mask)
   if not (fb and fb.pipe_connections and mask) then return end
   for _, pc in ipairs(fb.pipe_connections) do
@@ -94,8 +100,8 @@ for _, tier in ipairs(shared.TIERS) do
   end
 end
 
-if shared.VALVE then
-  local vcfg = shared.VALVE
+local vcfg = shared.VALVE
+if vcfg then
   local v_tier = shared.TIER_MAP[vcfg.tier_id]
   local v_src_ptg = v_tier and data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][v_tier.source_pipe] or nil
   local v_ug_mask = extract_ug_collision_mask(v_src_ptg)
@@ -142,9 +148,12 @@ for _, pcfg in ipairs(shared.PUMPS) do
   end
 
   if pcfg.sync_from_source and pcfg.source_pump then
+    ---@type any
     local s = data.raw.pump and data.raw.pump[pcfg.source_pump]
+    ---@type any
     local ug = pcfg.sync_extent_pipe and data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][pcfg.sync_extent_pipe] or nil
     for _, pname in ipairs(pump_names) do
+      ---@type any
       local p = (data.raw.pump and data.raw.pump[pname]) or (data.raw["storage-tank"] and data.raw["storage-tank"][pname])
       if p and s then
         p.max_health = s.max_health or p.max_health

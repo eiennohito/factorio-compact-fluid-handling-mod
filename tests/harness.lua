@@ -33,6 +33,21 @@ local function pick_two_fluids()
   return fa, fb
 end
 
+---@param p LuaPlayer | table | nil
+---@return LuaPlayer?
+local function as_real_player(p)
+  if type(p) == "userdata" then
+    ---@cast p LuaPlayer
+    if p.valid then
+      return p
+    end
+  end
+  return nil
+end
+
+---@param surface LuaSurface
+---@param opts? table
+---@return CFH.MockActor
 local function create_actor_internal(surface, opts)
   opts = opts or {}
   local inv = opts.inventory
@@ -92,6 +107,7 @@ local function create_actor_internal(surface, opts)
   return actor
 end
 
+---@return CFH.TestContext
 function M.create_context()
   for sname, s in pairs(game.surfaces) do
     if (sname == "cfh-verify" or sname:match("^cfh%-verify%-")) and s and s.valid then
@@ -230,7 +246,7 @@ function M.create_context()
       position = norm_pos,
       direction = dir or D.north,
       force = "player",
-      player = (type(player) == "userdata") and player or nil,
+      player = as_real_player(player),
       fast_replace = (snap_replaced ~= nil),
       spill = false,
       create_build_effect_smoke = false,
