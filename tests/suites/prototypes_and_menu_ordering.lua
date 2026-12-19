@@ -286,16 +286,32 @@ table.insert(cases, {
     end
     for _, pcfg in ipairs(shared.PUMPS) do
       for _, v in ipairs(shared.flow_control_variants(pcfg)) do
+        local vp = prototypes.entity[v.name]
+        if not (vp and (not vp.hidden) and (not vp.has_flag("not-upgradable"))) then
+          up_ok = false
+        end
+        if pcfg.next_upgrade then
+          local exp_next = shared.flow_control_variant_name(pcfg.next_upgrade, v.in_cat, v.out_cat, false)
+          if not (vp and vp.next_upgrade and vp.next_upgrade.name == exp_next) then
+            up_ok = false
+          end
+        end
         if not v.is_canonical then
-          local vp = prototypes.entity[v.name]
           if not (vp and vp.subgroup.name == "other"
             and vp.factoriopedia_alternative == prototypes.entity[pcfg.name]) then
             sub_ok = false
           end
         end
-        if prototypes.entity[v.cv_name] then
-          if prototypes.entity[v.cv_name].subgroup.name ~= "other" then sub_ok = false end
-          assert_not_upgradable(v.cv_name)
+        local cvp = prototypes.entity[v.cv_name]
+        if cvp then
+          if cvp.subgroup.name ~= "other" then sub_ok = false end
+          if cvp.hidden or cvp.has_flag("not-upgradable") then up_ok = false end
+          if pcfg.next_upgrade then
+            local exp_cv_next = shared.flow_control_variant_name(pcfg.next_upgrade, v.in_cat, v.out_cat, true)
+            if not (cvp.next_upgrade and cvp.next_upgrade.name == exp_cv_next) then
+              up_ok = false
+            end
+          end
         end
         if v.gauge_base then
           for _, sfx in ipairs({ "-input", "-output" }) do

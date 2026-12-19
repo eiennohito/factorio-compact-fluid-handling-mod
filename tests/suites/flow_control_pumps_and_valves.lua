@@ -532,6 +532,165 @@ table.insert(cases, {
   end,
 })
 
+table.insert(cases, {
+  name = "ug_pump_upgrade_planner_cv_and_manual_replace",
+  description = "Standard upgrade planner marks canonical, cross-tier, and -cv pumps, supports downgrade back, and manual fast-replace preserves pump state",
+  run = function(ctx)
+    local surface = ctx.surface
+    local player = ctx.player
+    local has_cv = (script.active_mods["configurable-valves"] ~= nil)
+    local p1_cfg = shared.PUMPS[1]
+    local p2_cfg = p1_cfg and p1_cfg.next_upgrade and shared.PUMP_MAP[p1_cfg.next_upgrade] or nil
+
+    local up_ok = true
+    local down_ok = true
+    if p1_cfg and p2_cfg then
+      local inv = game.create_inventory(1)
+      inv[1].set_stack("upgrade-planner")
+      local up = inv[1]
+
+      local targets = {}
+      local p1_variants = shared.flow_control_variants(p1_cfg)
+      local canon_v = nil
+      local non_canon_v = nil
+      for _, v in ipairs(p1_variants) do
+        if v.is_canonical and not canon_v then
+          canon_v = v
+        elseif (not v.is_canonical) and not non_canon_v then
+          non_canon_v = v
+        end
+      end
+
+      if canon_v then
+        table.insert(targets, {
+          from = canon_v.name,
+          to = shared.flow_control_variant_name(p2_cfg.name, canon_v.in_cat, canon_v.out_cat, false),
+          is_cv = false,
+        })
+        if has_cv and prototypes.entity[canon_v.cv_name] then
+          table.insert(targets, {
+            from = canon_v.cv_name,
+            to = shared.flow_control_variant_name(p2_cfg.name, canon_v.in_cat, canon_v.out_cat, true),
+            is_cv = true,
+          })
+        end
+      end
+      if non_canon_v then
+        table.insert(targets, {
+          from = non_canon_v.name,
+          to = shared.flow_control_variant_name(p2_cfg.name, non_canon_v.in_cat, non_canon_v.out_cat, false),
+          is_cv = false,
+        })
+        if has_cv and prototypes.entity[non_canon_v.cv_name] then
+          table.insert(targets, {
+            from = non_canon_v.cv_name,
+            to = shared.flow_control_variant_name(p2_cfg.name, non_canon_v.in_cat, non_canon_v.out_cat, true),
+            is_cv = true,
+          })
+        end
+      end
+
+      for i, t in ipairs(targets) do
+        local pos = { x = 2.5 + (i - 1) * 4, y = 0.5 }
+        local e = surface.create_entity({ name = t.from, position = pos, direction = D.north, force = "player", raise_built = true })
+        surface.upgrade_area({ area = { { pos.x - 0.5, pos.y - 0.5 }, { pos.x + 0.5, pos.y + 0.5 } }, force = "player", item = up })
+        local marked = e and e.valid and e.to_be_upgraded()
+        local tgt = marked and e.get_upgrade_target()
+        if not (marked and tgt and tgt.name == t.to) then
+          up_ok = false
+        else
+          local upgraded = e.apply_upgrade()
+          if not (upgraded and upgraded.valid and upgraded.name == t.to) then
+            down_ok = false
+          else
+            local ok_d = upgraded.order_upgrade({ force = "player", target = t.from })
+            local d_tgt = ok_d and upgraded.to_be_upgraded() and upgraded.get_upgrade_target()
+            if not (ok_d and d_tgt and d_tgt.name == t.from) then
+              down_ok = false
+            end
+          end
+        end
+      end
+      inv.destroy()
+    end
+
+    local repl_ok = true
+    if has_cv and p1_cfg then
+      local repl_pos = { x = 40.5, y = 40.5 }
+      local comb_pos = { x = 42.5, y = 40.5 }
+      local target_p_cfg = p2_cfg or p1_cfg
+      local variants = shared.flow_control_variants(p1_cfg)
+      local chosen = variants[#variants] or variants[1]
+      local src_cv = surface.create_entity({ name = chosen.cv_name, position = repl_pos, direction = D.north, force = "player", raise_built = true })
+      local comb = surface.create_entity({ name = "constant-combinator", position = comb_pos, direction = D.north, force = "player" })
+      local cb = src_cv and src_cv.valid and src_cv.get_or_create_control_behavior()
+      local test_cond = {
+        comparator = ">",
+        first_signal = { type = "virtual", name = "signal-I" },
+        second_signal = { type = "virtual", name = "signal-O" },
+      }
+      if cb then
+        cb.circuit_enable_disable = true
+        cb.circuit_condition = test_cond
+      end
+      if src_cv and src_cv.valid and ctx.FLUID_A then
+        src_cv.set_fluid_filter(1, ctx.FLUID_A)
+      end
+      local red_a = src_cv and src_cv.get_wire_connector(defines.wire_connector_id.circuit_red, true)
+      local red_b = comb and comb.get_wire_connector(defines.wire_connector_id.circuit_red, true)
+      if red_a and red_b then
+        red_a.connect_to(red_b, false, defines.wire_origin.player)
+      end
+      core.sync_cv_pump_one_way_state(src_cv)
+
+      local fcs = shared.FLOW_CONTROL_SPEC[src_cv.name]
+      local snap_replaced = {
+        is_ghost = false,
+        real_name = src_cv.name,
+        kind = fcs.kind,
+        is_cv = true,
+        in_cat = fcs.in_cat,
+        out_cat = fcs.out_cat,
+        dir = src_cv.direction,
+        pos = { x = repl_pos.x, y = repl_pos.y },
+        pump_state = core.snapshot_pump_state(src_cv),
+        tick = game.tick,
+      }
+      src_cv.destroy()
+      local p_auto = surface.create_entity({ name = target_p_cfg.name .. "-auto", position = repl_pos, direction = D.north, force = "player" })
+      local p_new = core.replace_flow_control_auto(p_auto, player, snap_replaced)
+
+      local exp_name = shared.flow_control_variant_name(target_p_cfg.name, fcs.in_cat, fcs.out_cat, true)
+      local new_cb = p_new and p_new.valid and p_new.get_control_behavior()
+      local new_cond = new_cb and new_cb.circuit_condition
+      local new_flt = p_new and p_new.valid and p_new.get_fluid_filter(1)
+      local new_red = p_new and p_new.valid and p_new.get_wire_connector(defines.wire_connector_id.circuit_red, false)
+      local tc_in = surface.find_entities_filtered({ name = "valves-tiny-combinator-input", position = repl_pos })
+      local tc_out = surface.find_entities_filtered({ name = "valves-tiny-combinator-output", position = repl_pos })
+      local red_wired = false
+      if new_red and new_red.valid then
+        for _, wc in ipairs(new_red.connections or {}) do
+          if wc.target and wc.target.valid and wc.target.owner == comb then
+            red_wired = true
+            break
+          end
+        end
+      end
+
+      repl_ok = p_new and p_new.valid
+        and (p_new.name == exp_name)
+        and (new_cb and new_cb.circuit_enable_disable == true)
+        and (new_cond and new_cond.comparator == ">" and new_cond.first_signal and new_cond.first_signal.name == "signal-I" and new_cond.second_signal and new_cond.second_signal.name == "signal-O")
+        and ((not ctx.FLUID_A) or (new_flt and new_flt.name == ctx.FLUID_A))
+        and red_wired
+        and (#tc_in == 1) and (#tc_out == 1)
+    end
+
+    local ok = up_ok and down_ok and repl_ok
+    return ok, string.format("up=%s down=%s repl=%s", tostring(up_ok), tostring(down_ok), tostring(repl_ok))
+  end,
+})
+
 return {
   name = "flow_control_pumps_and_valves",
   description = "Underground valve & small pump behavior, CV cycling/gauges/paste, proxies, and hover lines",

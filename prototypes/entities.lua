@@ -720,7 +720,6 @@ local function make_ug_pump(cfg)
     p.additional_pastable_entities = pastable_others(v.name)
     if not v.is_canonical then
       p.flags = { "placeable-neutral", "player-creation", "not-in-made-in" }
-      p.hidden = true
       p.hidden_in_factoriopedia = true
       p.factoriopedia_alternative = cfg.name
       p.deconstruction_alternative = cfg.name
@@ -731,14 +730,13 @@ local function make_ug_pump(cfg)
 
     if has_cv then
       local p_cv = build_pump_base(v.cv_name)
-      p_cv.flags = { "placeable-neutral", "player-creation", "not-upgradable" }
-      p_cv.hidden = true
+      p_cv.flags = { "placeable-neutral", "player-creation", "not-in-made-in" }
       p_cv.hidden_in_factoriopedia = true
       p_cv.factoriopedia_alternative = cfg.name
       p_cv.deconstruction_alternative = cfg.name
       p_cv.subgroup = "other"
       p_cv.order = hidden_order("cfh-z-cv-" .. v.cv_name)
-      p_cv.next_upgrade = nil
+      p_cv.next_upgrade = cfg.next_upgrade and shared.flow_control_variant_name(cfg.next_upgrade, v.in_cat, v.out_cat, true) or nil
       p_cv.additional_pastable_entities = pastable_others(v.cv_name)
       p_cv.fluid_box = {
         volume = cfg.volume,

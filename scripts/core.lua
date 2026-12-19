@@ -2901,7 +2901,7 @@ function M.cleanup_mismatched_pump_gauges_at(surface, pos, active_cv_name)
     end
   end
   local removed = removed_cfh
-  if active_cv_name == nil and removed_cfh > 0 then
+  if removed_cfh > 0 then
     local tc_names = {}
     for _, tc_name in ipairs({ "valves-tiny-combinator-input", "valves-tiny-combinator-output" }) do
       if prototypes.entity[tc_name] then
@@ -2909,16 +2909,167 @@ function M.cleanup_mismatched_pump_gauges_at(surface, pos, active_cv_name)
       end
     end
     if #tc_names > 0 then
-      local cv_valves = get_cv_valves_registry()
+      local cv_valves = (active_cv_name == nil) and get_cv_valves_registry() or nil
       for _, tc in ipairs(surface.find_entities_filtered({ name = tc_names, position = pos })) do
-        if tc and tc.valid and not is_combinator_wired_to_live_cv(tc, cv_valves) then
-          tc.destroy()
-          removed = removed + 1
+        if tc and tc.valid then
+          local orphaned
+          if active_cv_name == nil then
+            orphaned = not is_combinator_wired_to_live_cv(tc, cv_valves)
+          else
+            local in_conn = tc.get_wire_connector(defines.wire_connector_id.combinator_input_green, false)
+            orphaned = (not in_conn) or (not in_conn.valid) or (in_conn.connection_count == 0)
+          end
+          if orphaned then
+            tc.destroy()
+            removed = removed + 1
+          end
         end
       end
     end
   end
   return removed
+end
+
+function M.snapshot_pump_state(entity)
+  if not (entity and entity.valid) then return nil end
+  local is_gh = M.is_ghost(entity)
+  local uid = (not is_gh) and entity.unit_number or nil
+  local snap = {
+    fluid_filter = nil,
+    has_cb = false,
+    circuit_enable_disable = nil,
+    circuit_condition = nil,
+    connect_to_logistic_network = nil,
+    logistic_condition = nil,
+    set_filter = nil,
+    wires = nil,
+    was_one_way = uid and storage.cv_pump_was_one_way and storage.cv_pump_was_one_way[uid] or nil,
+    cycle_steps = uid and storage.cv_pump_cycle_steps and storage.cv_pump_cycle_steps[uid] or nil,
+  }
+
+  if entity.fluids_count and entity.fluids_count >= 1 then
+    local ok_f, ff = pcall(entity.get_fluid_filter, 1)
+    if ok_f and ff and ff.name then
+      snap.fluid_filter = ff.name
+    end
+  end
+
+  local cb = entity.get_control_behavior()
+  if cb and cb.valid then
+    snap.has_cb = true
+    snap.circuit_enable_disable = cb.circuit_enable_disable
+    snap.circuit_condition = cb.circuit_condition and util.table.deepcopy(cb.circuit_condition) or nil
+    snap.connect_to_logistic_network = cb.connect_to_logistic_network
+    snap.logistic_condition = cb.logistic_condition and util.table.deepcopy(cb.logistic_condition) or nil
+    snap.set_filter = cb.set_filter
+  end
+
+  for _, cid in ipairs({ defines.wire_connector_id.circuit_red, defines.wire_connector_id.circuit_green }) do
+    local conn = entity.get_wire_connector(cid, false)
+    if conn and conn.valid then
+      for _, wc in ipairs(conn.connections or {}) do
+        local tgt = wc.target
+        local owner = tgt and tgt.valid and tgt.owner
+        if owner and owner.valid
+          and owner.name ~= "valves-tiny-combinator-input"
+          and owner.name ~= "valves-tiny-combinator-output" then
+          snap.wires = snap.wires or {}
+          snap.wires[#snap.wires + 1] = {
+            cid = cid,
+            target_entity = owner,
+            target_cid = tgt.wire_connector_id,
+            origin = wc.origin,
+          }
+        end
+      end
+    end
+  end
+
+  return snap
+end
+
+function M.restore_pump_state(entity, snap, opts)
+  if not (entity and entity.valid and snap) then return end
+  opts = opts or {}
+  local restore_cb = (opts.restore_cb ~= false)
+  local restore_cv_tracking = (opts.restore_cv_tracking == true)
+  local preset_cond = opts.preset_cond
+
+  if snap.fluid_filter and entity.fluids_count and entity.fluids_count >= 1 then
+    pcall(entity.set_fluid_filter, 1, snap.fluid_filter)
+  end
+
+  if preset_cond ~= nil then
+    local cb = entity.get_or_create_control_behavior()
+    if cb then
+      cb.circuit_enable_disable = true
+      cb.circuit_condition = util.table.deepcopy(preset_cond)
+      if snap.connect_to_logistic_network ~= nil then
+        cb.connect_to_logistic_network = snap.connect_to_logistic_network
+      end
+      if snap.logistic_condition ~= nil then
+        cb.logistic_condition = util.table.deepcopy(snap.logistic_condition)
+      end
+      if snap.set_filter ~= nil then
+        cb.set_filter = snap.set_filter
+      end
+    end
+  elseif restore_cb and snap.has_cb then
+    local cb = entity.get_or_create_control_behavior()
+    if cb then
+      if snap.circuit_enable_disable ~= nil then
+        cb.circuit_enable_disable = snap.circuit_enable_disable
+      end
+      if snap.circuit_condition ~= nil then
+        cb.circuit_condition = util.table.deepcopy(snap.circuit_condition)
+      end
+      if snap.connect_to_logistic_network ~= nil then
+        cb.connect_to_logistic_network = snap.connect_to_logistic_network
+      end
+      if snap.logistic_condition ~= nil then
+        cb.logistic_condition = util.table.deepcopy(snap.logistic_condition)
+      end
+      if snap.set_filter ~= nil then
+        cb.set_filter = snap.set_filter
+      end
+    end
+  elseif snap.connect_to_logistic_network or snap.logistic_condition or snap.set_filter then
+    local cb = entity.get_or_create_control_behavior()
+    if cb then
+      if snap.connect_to_logistic_network ~= nil then
+        cb.connect_to_logistic_network = snap.connect_to_logistic_network
+      end
+      if snap.logistic_condition ~= nil then
+        cb.logistic_condition = util.table.deepcopy(snap.logistic_condition)
+      end
+      if snap.set_filter ~= nil then
+        cb.set_filter = snap.set_filter
+      end
+    end
+  end
+
+  if snap.wires then
+    for _, w in ipairs(snap.wires) do
+      if w.target_entity and w.target_entity.valid then
+        local dst_conn = entity.get_wire_connector(w.cid, true)
+        local tgt_conn = w.target_entity.get_wire_connector(w.target_cid, false)
+        if dst_conn and dst_conn.valid and tgt_conn and tgt_conn.valid then
+          pcall(dst_conn.connect_to, tgt_conn, false, w.origin or defines.wire_origin.player)
+        end
+      end
+    end
+  end
+
+  if restore_cv_tracking and entity.unit_number then
+    if snap.was_one_way then
+      storage.cv_pump_was_one_way = storage.cv_pump_was_one_way or {}
+      storage.cv_pump_was_one_way[entity.unit_number] = true
+    end
+    if snap.cycle_steps then
+      storage.cv_pump_cycle_steps = storage.cv_pump_cycle_steps or {}
+      storage.cv_pump_cycle_steps[entity.unit_number] = snap.cycle_steps
+    end
+  end
 end
 
 function M.sync_cv_pump_one_way_state(entity)
@@ -2949,9 +3100,7 @@ local function swap_ug_pump_variant(entity, target_name, player, preset_cond, op
   local is_gh = M.is_ghost(entity)
   local preserve_cb = opts and opts.preserve_cb
 
-  local orig_cb = entity.get_control_behavior()
-  local orig_enable = orig_cb and orig_cb.circuit_enable_disable or false
-  local orig_cond = orig_cb and orig_cb.circuit_condition and util.table.deepcopy(orig_cb.circuit_condition) or nil
+  local snap = M.snapshot_pump_state(entity)
 
   if is_gh then
     local gh_player = (type(last_user) == "userdata" and last_user.valid) and last_user or nil
@@ -2979,36 +3128,23 @@ local function swap_ug_pump_variant(entity, target_name, player, preset_cond, op
         raise_built = false,
         create_build_effect_smoke = false,
       })
-      if restored and restored.valid and orig_cond then
-        local rcb = restored.get_or_create_control_behavior()
-        if rcb then
-          rcb.circuit_enable_disable = orig_enable
-          rcb.circuit_condition = orig_cond
-        end
+      if restored and restored.valid then
+        M.restore_pump_state(restored, snap, { restore_cb = true, restore_cv_tracking = false })
       end
       return nil
     end
-    if preset_cond then
-      local cb = created.get_or_create_control_behavior()
-      if cb then
-        cb.circuit_enable_disable = true
-        cb.circuit_condition = util.table.deepcopy(preset_cond)
-      end
-      M.sync_cv_pump_one_way_state(created)
-    elseif preserve_cb and orig_cond then
-      local cb = created.get_or_create_control_behavior()
-      if cb then
-        cb.circuit_enable_disable = orig_enable
-        cb.circuit_condition = orig_cond
-      end
+    M.restore_pump_state(created, snap, {
+      preset_cond = preset_cond,
+      restore_cb = (preserve_cb == true),
+      restore_cv_tracking = false,
+    })
+    if preset_cond or preserve_cb then
       M.sync_cv_pump_one_way_state(created)
     end
     return created
   end
 
   local old_uid = entity.unit_number
-  local orig_was_one_way = old_uid and storage.cv_pump_was_one_way and storage.cv_pump_was_one_way[old_uid] or nil
-  local orig_cycle_steps = old_uid and storage.cv_pump_cycle_steps and storage.cv_pump_cycle_steps[old_uid] or nil
   M.cleanup_entity_state(old_uid)
   local health_ratio = M.get_health_ratio(entity)
   local fluids = entity.get_fluid_contents()
@@ -3048,23 +3184,7 @@ local function swap_ug_pump_variant(entity, target_name, player, preset_cond, op
           restored.insert_fluid({ name = fname, amount = famt })
         end
       end
-      if orig_cond then
-        local rcb = restored.get_or_create_control_behavior()
-        if rcb then
-          rcb.circuit_enable_disable = orig_enable
-          rcb.circuit_condition = orig_cond
-        end
-      end
-      if restored.unit_number then
-        if orig_was_one_way then
-          storage.cv_pump_was_one_way = storage.cv_pump_was_one_way or {}
-          storage.cv_pump_was_one_way[restored.unit_number] = true
-        end
-        if orig_cycle_steps then
-          storage.cv_pump_cycle_steps = storage.cv_pump_cycle_steps or {}
-          storage.cv_pump_cycle_steps[restored.unit_number] = orig_cycle_steps
-        end
-      end
+      M.restore_pump_state(restored, snap, { restore_cb = true, restore_cv_tracking = true })
       M.sync_cv_pump_gauges(restored)
       M.sync_overlays(restored)
     end
@@ -3079,31 +3199,12 @@ local function swap_ug_pump_variant(entity, target_name, player, preset_cond, op
       created.insert_fluid({ name = fname, amount = famt })
     end
   end
-  if preset_cond then
-    local cb = created.get_or_create_control_behavior()
-    if cb then
-      cb.circuit_enable_disable = true
-      cb.circuit_condition = util.table.deepcopy(preset_cond)
-    end
-    M.sync_cv_pump_one_way_state(created)
-  elseif preserve_cb then
-    if orig_cond then
-      local cb = created.get_or_create_control_behavior()
-      if cb then
-        cb.circuit_enable_disable = orig_enable
-        cb.circuit_condition = orig_cond
-      end
-    end
-    if created.unit_number then
-      if orig_was_one_way then
-        storage.cv_pump_was_one_way = storage.cv_pump_was_one_way or {}
-        storage.cv_pump_was_one_way[created.unit_number] = true
-      end
-      if orig_cycle_steps then
-        storage.cv_pump_cycle_steps = storage.cv_pump_cycle_steps or {}
-        storage.cv_pump_cycle_steps[created.unit_number] = orig_cycle_steps
-      end
-    end
+  M.restore_pump_state(created, snap, {
+    preset_cond = preset_cond,
+    restore_cb = (preserve_cb == true),
+    restore_cv_tracking = (preserve_cb == true),
+  })
+  if preset_cond or preserve_cb then
     M.sync_cv_pump_one_way_state(created)
   end
   M.cleanup_mismatched_pump_gauges_at(surface, pos, target_name)
@@ -3465,20 +3566,25 @@ function M.replace_flow_control_auto(entity, player, replaced_fc)
   local is_gh = M.is_ghost(entity)
   local health_ratio = M.get_health_ratio(entity)
 
+  local orig_name = M.effective_name(entity)
   local target_name = fc.real
   local target_dir = dir
   local is_cv_revive = false
-  local has_replaced = false
+  local has_ghost_replaced = false
+  local has_real_replaced = false
   if replaced_fc and replaced_fc.ghost_name then
     if shared.flow_control_base_name(replaced_fc.ghost_name) == fc.real then
       target_name = replaced_fc.ghost_name
       target_dir = replaced_fc.dir or dir
       is_cv_revive = (shared.CV_TO_PUMP[target_name] ~= nil)
-      has_replaced = true
+      has_ghost_replaced = true
     end
+  elseif replaced_fc and replaced_fc.is_ghost == false and replaced_fc.real_name and replaced_fc.kind == fc.kind then
+    has_real_replaced = true
+    is_cv_revive = (replaced_fc.is_cv == true) and (prototypes.entity[fc.real .. "-cv"] ~= nil)
   end
 
-  if not has_replaced then
+  if not has_ghost_replaced then
     local expected_cat = (not fc.cross_tier) and shared.tier_connection_category(fc.tier) or nil
     local out_hit = M.scan_opposing_pipe(surface, pos, target_dir, fc.distance, true, expected_cat, is_gh)
     local in_hit  = M.scan_opposing_pipe(surface, pos, shared.opposite_dir(target_dir), fc.distance, true, expected_cat, is_gh)
@@ -3503,17 +3609,43 @@ function M.replace_flow_control_auto(entity, player, replaced_fc)
     end
     if shared.ISOLATE_PIPE_TIERS and fc.cross_tier then
       local home_cat = shared.tier_connection_category(fc.tier)
-      local in_cat = (in_hit and in_hit.in_range and in_hit.has_port and in_hit.cat) or home_cat
-      local out_cat = (out_hit and out_hit.in_range and out_hit.has_port and out_hit.cat) or home_cat
+      local fallback_in = (has_real_replaced and target_dir == replaced_fc.dir and replaced_fc.in_cat) or home_cat
+      local fallback_out = (has_real_replaced and target_dir == replaced_fc.dir and replaced_fc.out_cat) or home_cat
+      local in_cat = (in_hit and in_hit.in_range and in_hit.has_port and in_hit.cat) or fallback_in
+      local out_cat = (out_hit and out_hit.in_range and out_hit.has_port and out_hit.cat) or fallback_out
       target_name = shared.flow_control_variant_name(fc.real, in_cat, out_cat, is_cv_revive)
+    elseif is_cv_revive then
+      target_name = fc.real .. "-cv"
     end
   end
 
+  local real_player = (type(player) == "userdata" and player.valid) and player or nil
+  local undo_stack = real_player and real_player.undo_redo_stack or nil
+  local stale_action_idx = nil
+  local undo_idx = nil
+  if undo_stack and undo_stack.valid and undo_stack.get_undo_item_count() >= 1 then
+    local actions = undo_stack.get_undo_item(1)
+    if actions then
+      for i = #actions, 1, -1 do
+        local a = actions[i]
+        if a and a.type == "built-entity"
+          and (a.surface_index == nil or a.surface_index == surface.index)
+          and (a.target == nil or (a.target.name == orig_name
+            and a.target.position
+            and math.abs(a.target.position.x - pos.x) < 0.25
+            and math.abs(a.target.position.y - pos.y) < 0.25)) then
+          stale_action_idx = i
+          undo_idx = 1
+          break
+        end
+      end
+    end
+  end
+
+  local gh_player = real_player or ((type(last_user) == "userdata" and last_user.valid) and last_user or nil)
+
   if is_gh then
-    local orig_inner = M.effective_name(entity)
     entity.destroy()
-    local gh_player = (type(player) == "userdata" and player.valid) and player
-      or ((type(last_user) == "userdata" and last_user.valid) and last_user or nil)
     local created = surface.create_entity({
       name = "entity-ghost",
       inner_name = target_name,
@@ -3521,14 +3653,15 @@ function M.replace_flow_control_auto(entity, player, replaced_fc)
       direction = target_dir,
       force = force,
       quality = qual,
-      player = gh_player,
+      player = (undo_idx ~= nil) and real_player or gh_player,
+      undo_index = undo_idx,
       raise_built = false,
       create_build_effect_smoke = false,
     })
     if not (created and created.valid) then
       surface.create_entity({
         name = "entity-ghost",
-        inner_name = orig_inner,
+        inner_name = orig_name,
         position = pos,
         direction = dir,
         force = force,
@@ -3539,10 +3672,15 @@ function M.replace_flow_control_auto(entity, player, replaced_fc)
       })
       return nil, false
     end
+    if stale_action_idx and undo_stack and undo_stack.valid then
+      pcall(undo_stack.remove_undo_action, 1, stale_action_idx)
+    end
     return created, true
   end
 
+  local fluids = entity.get_fluid_contents()
   M.cleanup_mismatched_pump_gauges_at(surface, pos, nil)
+  entity.destroy()
 
   local created = surface.create_entity({
     name = target_name,
@@ -3550,29 +3688,43 @@ function M.replace_flow_control_auto(entity, player, replaced_fc)
     direction = target_dir,
     force = force,
     quality = qual,
-    fast_replace = true,
-    spill = false,
+    player = (undo_idx ~= nil) and real_player or gh_player,
+    undo_index = undo_idx,
     create_build_effect_smoke = false,
     raise_built = is_cv_revive,
   })
   if not (created and created.valid) then
+    if player and player.valid and not M.player_has_free_build(player) then
+      M.adjust_player_item(player, fc.real, 1, qual)
+    end
     return nil, false
   end
-  if entity.valid and entity ~= created then
-    entity.destroy()
+  if stale_action_idx and undo_stack and undo_stack.valid then
+    pcall(undo_stack.remove_undo_action, 1, stale_action_idx)
   end
   if type(last_user) == "userdata" and last_user.valid then
     created.last_user = last_user
-  elseif type(player) == "userdata" and player.valid then
-    created.last_user = player
+  elseif real_player then
+    created.last_user = real_player
+  end
+  for fname, famt in pairs(fluids or {}) do
+    if famt and famt > 0 then
+      created.insert_fluid({ name = fname, amount = famt })
+    end
   end
   M.set_health_ratio(created, health_ratio)
+  if replaced_fc and replaced_fc.pump_state then
+    M.restore_pump_state(created, replaced_fc.pump_state, {
+      restore_cb = true,
+      restore_cv_tracking = is_cv_revive,
+    })
+  end
   if is_cv_revive then
     M.sync_cv_pump_gauges(created)
     M.sync_cv_pump_one_way_state(created)
   end
   M.sync_overlays(created)
-  if has_replaced and shared.ISOLATE_PIPE_TIERS and fc.cross_tier then
+  if has_ghost_replaced and shared.ISOLATE_PIPE_TIERS and fc.cross_tier then
     local reconciled = M.reconcile_flow_control_categories(created, player)
     if reconciled and reconciled.valid then
       created = reconciled

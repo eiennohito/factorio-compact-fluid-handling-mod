@@ -348,12 +348,33 @@ script.on_event(defines.events.on_pre_build, function(event)
     for _, ge in ipairs(surface.find_entities_filtered({ area = area, type = "entity-ghost" })) do
       if ge.valid and shared.is_flow_control_entity(ge.ghost_name) then
         storage.replaced_fc[player.index] = {
+          is_ghost = true,
           ghost_name = ge.ghost_name,
           dir = ge.direction,
           pos = { x = ge.position.x, y = ge.position.y },
           tick = game.tick,
         }
         break
+      end
+    end
+    if not storage.replaced_fc[player.index] then
+      for _, e in ipairs(surface.find_entities_filtered({ area = area, type = { "pump", "valve" } })) do
+        if e.valid and shared.is_flow_control_entity(e.name) then
+          local fcs = shared.FLOW_CONTROL_SPEC[e.name]
+          storage.replaced_fc[player.index] = {
+            is_ghost = false,
+            real_name = e.name,
+            kind = fcs.kind,
+            is_cv = (fcs.is_cv == true),
+            in_cat = fcs.in_cat,
+            out_cat = fcs.out_cat,
+            dir = e.direction,
+            pos = { x = e.position.x, y = e.position.y },
+            pump_state = (fcs.kind == "pump") and core.snapshot_pump_state(e) or nil,
+            tick = game.tick,
+          }
+          break
+        end
       end
     end
   end
