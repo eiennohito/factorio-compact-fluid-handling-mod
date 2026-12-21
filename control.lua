@@ -11,14 +11,10 @@ local test_runner = DEV_TOOLS_ENABLED and require("tests.runner") or nil
 local D = defines.direction
 
 local INPUT_TO_BIT = {
-  ["cfh-toggle-n"]     = 1,
-  ["cfh-toggle-n-alt"] = 1,
-  ["cfh-toggle-e"]     = 2,
-  ["cfh-toggle-e-alt"] = 2,
-  ["cfh-toggle-s"]     = 4,
-  ["cfh-toggle-s-alt"] = 4,
-  ["cfh-toggle-w"]     = 8,
-  ["cfh-toggle-w-alt"] = 8,
+  ["cfh-toggle-n"] = 1,
+  ["cfh-toggle-e"] = 2,
+  ["cfh-toggle-s"] = 4,
+  ["cfh-toggle-w"] = 8,
 }
 
 local PIPE_RELATED_TYPES = {
