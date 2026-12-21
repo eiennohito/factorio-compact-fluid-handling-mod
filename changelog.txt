@@ -1,5 +1,6 @@
 ---------------------------------------------------------------------------------------------------
 Version: 1.0.1
+Date: 2026-12-21
   Features:
     - Added 1x1 Underground Connectors (up to 4 underground ports) and Surface Connectors (1 surface port plus up to 4 underground ports).
     - Added fluid-aware auto-connect placement that follows active runs, checks nearby pipes, machine recipes, and ghosts to avoid fluid mixing, and adapts existing straight runs or corners into T-junctions and 4-way crosses when branching.
