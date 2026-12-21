@@ -6,7 +6,7 @@ local sprites = require("prototypes.sprites")
 local D = defines.direction
 local DIR_LIST = { D.north, D.east, D.south, D.west }
 local BIT_FOR_DIR = { [D.north] = 1, [D.east] = 2, [D.south] = 4, [D.west] = 8 }
-local CFH_ICON_DRAW_SPEC = { scale = 0.36, shift = { 0, 10.5 / 64 } }
+local CFH_ICON_DRAW_SPEC = { scale = 0.36, shift = { 0, 6.5 / 64 } }
 local HAS_SE = (mods and mods["space-exploration"] ~= nil)
 local HIDDEN_ORDER_PREFIX = (shared.PACK_CONFIG.defaults.guide_order_prefix == "cube") and "cube-" or ""
 

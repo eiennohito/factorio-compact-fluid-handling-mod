@@ -1,0 +1,13 @@
+---------------------------------------------------------------------------------------------------
+Version: 1.0.1
+  Features:
+    - Added 1x1 Underground Connectors (up to 4 underground ports) and Surface Connectors (1 surface port plus up to 4 underground ports).
+    - Added fluid-aware auto-connect placement that follows active runs, checks nearby pipes, machine recipes, and ghosts to avoid fluid mixing, and adapts existing straight runs or corners into T-junctions and 4-way crosses when branching.
+    - Added placement alignment guides previewing reachable underground targets while aiming.
+    - Added 1x1 Underground Small Pumps, with overflow, top-up, and one-way modes when Configurable Valves is active.
+    - Added 1x1 underground one-way, overflow, and top-up valves when Valves (valves + valves-lib) or an overhaul with built-in valves (Bob's, Angel's, Pyanodons) is active, inheriting their flow rates, thresholds, and settings.
+    - Added tailored tiers, ranges, recipes, and tech progression for Vanilla/Space Age, Nullius, Krastorio 2, Krastorio 2 Spaced Out, Bob's/Angel's, Pyanodons, Space Exploration, and Ultracube, with Reskins integration.
+    - Added startup setting to isolate pipe tiers, enabling underground pipe weaving across tiers (different tiers will not connect to each other, even underground).
+  Control:
+    - Ctrl+W/A/S/D (or Ctrl+Arrow) toggles map-absolute underground ports while holding a connector or hovering an existing connector/ghost with an empty hand.
+    - R rotates the current connector state; Shift+RMB/Shift+LMB, blueprints, ghosts, undo, and upgrade planners are supported.
