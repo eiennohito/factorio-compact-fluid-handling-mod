@@ -221,7 +221,7 @@ return {
         },
       },
 
-      valve = nil,
+      valves = {},
 
       pumps = {
         {

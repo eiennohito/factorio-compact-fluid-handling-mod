@@ -194,19 +194,24 @@ table.insert(cases, {
           "nullius-small-pump-2", "cfh-ug-small-pump-1", "cfh-ug-small-pump-2", "nullius-barrel-pump-1",
         })
     elseif shared.PACK_ID == "vanilla" then
-      order_ok = strictly_ordered(prototypes.item, {
-          "pipe", "pipe-to-ground", "cfh-t1-utu", "cfh-t1-gtu", "cfh-t2-utu", "cfh-t2-gtu",
-          "pump", shared.VALVE_NAME, "cfh-ug-small-pump-1",
-        })
-        and strictly_ordered(prototypes.entity, {
-          "pipe", "pipe-to-ground", "cfh-t1-utu-auto", "cfh-t1-gtu-auto", "cfh-t2-utu-auto", "cfh-t2-gtu-auto",
-          "pump", shared.VALVE_NAME, "cfh-ug-small-pump-1",
-        })
+      local item_seq = { "pipe", "pipe-to-ground", "cfh-t1-utu", "cfh-t1-gtu", "cfh-t2-utu", "cfh-t2-gtu", "pump" }
+      local ent_seq = { "pipe", "pipe-to-ground", "cfh-t1-utu-auto", "cfh-t1-gtu-auto", "cfh-t2-utu-auto", "cfh-t2-gtu-auto", "pump" }
+      for _, vcfg in ipairs(shared.VALVES) do
+        table.insert(item_seq, vcfg.name)
+        table.insert(ent_seq, vcfg.name)
+      end
+      table.insert(item_seq, "cfh-ug-small-pump-1")
+      table.insert(ent_seq, "cfh-ug-small-pump-1")
+      order_ok = strictly_ordered(prototypes.item, item_seq)
+        and strictly_ordered(prototypes.entity, ent_seq)
     elseif shared.PACK_ID == "krastorio2" then
-      order_ok = strictly_ordered(prototypes.item, {
-          "pipe", "pipe-to-ground", "cfh-k1-utu", "cfh-k1-gtu", "cfh-k2-utu", "cfh-k2-gtu",
-          "pump", shared.VALVE_NAME, "cfh-ug-small-pump-1", "cfh-ug-small-pump-2",
-        })
+      local item_seq = { "pipe", "pipe-to-ground", "cfh-k1-utu", "cfh-k1-gtu", "cfh-k2-utu", "cfh-k2-gtu", "pump" }
+      for _, vcfg in ipairs(shared.VALVES) do
+        table.insert(item_seq, vcfg.name)
+      end
+      table.insert(item_seq, "cfh-ug-small-pump-1")
+      table.insert(item_seq, "cfh-ug-small-pump-2")
+      order_ok = strictly_ordered(prototypes.item, item_seq)
     elseif shared.PACK_ID == "bobs_angels" then
       order_ok = strictly_ordered(prototypes.item, {
           "pipe-to-ground", "cfh-b1-utu", "cfh-b1-gtu", "cfh-b2-utu", "cfh-b2-gtu", "cfh-b3-utu", "cfh-b3-gtu",
@@ -226,10 +231,12 @@ table.insert(cases, {
           "se-space-pipe", "se-space-pipe-to-ground", "cfh-sp-utu", "cfh-sp-gtu",
         })
     elseif shared.PACK_ID == "ultracube" then
-      order_ok = strictly_ordered(prototypes.item, {
-          "pipe", "pipe-to-ground", "cfh-u1-utu", "cfh-u1-gtu", "cfh-u2-utu", "cfh-u2-gtu",
-          "pump", shared.VALVE_NAME, "cfh-ug-small-pump-1",
-        })
+      local item_seq = { "pipe", "pipe-to-ground", "cfh-u1-utu", "cfh-u1-gtu", "cfh-u2-utu", "cfh-u2-gtu", "pump" }
+      for _, vcfg in ipairs(shared.VALVES) do
+        table.insert(item_seq, vcfg.name)
+      end
+      table.insert(item_seq, "cfh-ug-small-pump-1")
+      order_ok = strictly_ordered(prototypes.item, item_seq)
     else
       order_ok = true
     end
@@ -322,12 +329,12 @@ table.insert(cases, {
         end
       end
     end
-    if shared.VALVE then
-      for _, v in ipairs(shared.flow_control_variants(shared.VALVE)) do
+    for _, vcfg in ipairs(shared.VALVES) do
+      for _, v in ipairs(shared.flow_control_variants(vcfg)) do
         if not v.is_canonical then
           local vp = prototypes.entity[v.name]
           if not (vp and vp.subgroup.name == "other"
-            and vp.factoriopedia_alternative == prototypes.entity[shared.VALVE.name]) then
+            and vp.factoriopedia_alternative == prototypes.entity[vcfg.name]) then
             sub_ok = false
           end
           assert_not_upgradable(v.name)
@@ -415,10 +422,10 @@ table.insert(cases, {
         fc_ok = false
       end
     end
-    if shared.HAS_UG_VALVE then
-      local vspec = shared.FLOW_CONTROL_ITEMS[shared.VALVE_NAME]
-      if not (shared.VALVE and vspec and shared.FLOW_CONTROL_AUTO_TO_REAL[vspec.auto] == vspec
-        and prototypes.entity[shared.VALVE_NAME] and prototypes.item[shared.VALVE_NAME]) then
+    for _, vcfg in ipairs(shared.VALVES) do
+      local vspec = shared.FLOW_CONTROL_ITEMS[vcfg.name]
+      if not (vspec and shared.FLOW_CONTROL_AUTO_TO_REAL[vspec.auto] == vspec
+        and prototypes.entity[vcfg.name] and prototypes.item[vcfg.name]) then
         fc_ok = false
       end
     end

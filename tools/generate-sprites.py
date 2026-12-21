@@ -20,6 +20,7 @@ Architecture:
     (scale = 0.36 @ (64.0, 74.5) -> [52.5..75.5] x [63.0..86.0]).
 """
 
+import argparse
 import os
 import time
 from pathlib import Path
@@ -796,7 +797,7 @@ def _render_icon_base_plate(has_pit, ss=4, cx=32.0, cy=32.0, sc=0.92):
 def gen_icons():
     data_dir = os.environ.get(
         "FACTORIO_DATA_DIR",
-        "/home/eien/.local/share/Steam/steamapps/common/Factorio/data",
+        str(Path.home() / ".local/share/Steam/steamapps/common/Factorio/data"),
     )
     ptg_path = Path(data_dir) / "base/graphics/entity/pipe-to-ground/pipe-to-ground-right.png"
     pipe_path = Path(data_dir) / "base/graphics/entity/pipe/pipe-cross.png"
@@ -901,7 +902,7 @@ def gen_tech_icon():
 
     data_dir = os.environ.get(
         "FACTORIO_DATA_DIR",
-        "/home/eien/.local/share/Steam/steamapps/common/Factorio/data",
+        str(Path.home() / ".local/share/Steam/steamapps/common/Factorio/data"),
     )
     ptg_r = Path(data_dir) / "base/graphics/entity/pipe-to-ground/pipe-to-ground-right.png"
     pipe_x = Path(data_dir) / "base/graphics/entity/pipe/pipe-cross.png"
@@ -952,16 +953,331 @@ def gen_tech_icon():
     arr_out.save(TECH_DIR / "cfh-tech-arrows.png", "PNG")
 
 
+def _resolve_factorio_data_dir():
+    env = os.environ.get("FACTORIO_DATA_DIR")
+    if env:
+        return Path(env)
+    ws_data = ROOT.parent.parent / "runtime" / "current" / "data"
+    if ws_data.exists():
+        return ws_data
+    return Path.home() / ".local/share/Steam/steamapps/common/Factorio/data"
+
+
+def _tint_rgba(im, rgb, alpha_scale=1.0):
+    """Multiply RGB channels of an RGBA PIL Image (matching Factorio tinting)."""
+    arr = np.asarray(im.convert("RGBA"), dtype=np.float32)
+    arr[..., 0] = np.clip(arr[..., 0] * rgb[0], 0.0, 255.0)
+    arr[..., 1] = np.clip(arr[..., 1] * rgb[1], 0.0, 255.0)
+    arr[..., 2] = np.clip(arr[..., 2] * rgb[2], 0.0, 255.0)
+    if alpha_scale != 1.0:
+        arr[..., 3] = np.clip(arr[..., 3] * alpha_scale, 0.0, 255.0)
+    return Image.fromarray(arr.astype(np.uint8), mode="RGBA")
+
+
+def _load_fluid_icon(path):
+    """Load a Factorio mipmapped fluid icon and extract its crisp 64x64 top level."""
+    im = Image.open(path)
+    if im.mode == "LA":
+        im = im.convert("RGBA")
+    else:
+        im = im.convert("RGBA")
+    if im.width >= 64 and im.height >= 64:
+        im = im.crop((0, 0, 64, 64))
+    return im
+
+
+def gen_thumbnail():
+    """Generate a high-legibility 288x288 mod portal thumbnail (2x SS -> Lanczos)."""
+    OUT_SIZE = 288
+    SS = 2
+    S = OUT_SIZE * SS  # 576x576 working canvas
+    TILE_PX = S // 3   # 192 px per tile (96 px at 288x288)
+    ENT_SC = 2.10      # ~67x52 px plate at 288x288, bold with generous dash & border breathing room
+
+    data_dir = _resolve_factorio_data_dir()
+    base_gfx = data_dir / "base" / "graphics"
+
+    # 1. Background: darkened Factorio refined concrete with crisp 3x3 tile seams
+    concrete_path = base_gfx / "terrain" / "concrete" / "refined-concrete.png"
+    if concrete_path.exists():
+        c_sheet = Image.open(concrete_path).convert("RGB")
+        # Crop a clean 288x288 patch of tiles, upscale smoothly to 576x576
+        patch = c_sheet.crop((0, 0, 288, 288)).resize((S, S), Image.Resampling.BICUBIC)
+        bg_arr = np.asarray(patch, dtype=np.float32)
+        # Cool dark slate toning so warm amber & cyan connectors pop strongly
+        bg_arr[..., 0] = np.clip(bg_arr[..., 0] * 0.40 + 4.0, 0.0, 255.0)
+        bg_arr[..., 1] = np.clip(bg_arr[..., 1] * 0.43 + 6.0, 0.0, 255.0)
+        bg_arr[..., 2] = np.clip(bg_arr[..., 2] * 0.48 + 10.0, 0.0, 255.0)
+        canvas = Image.fromarray(bg_arr.astype(np.uint8), mode="RGB").convert("RGBA")
+    else:
+        canvas = Image.new("RGBA", (S, S), (38, 43, 50, 255))
+
+    # Subtle radial vignette to focus attention on the center crossing
+    yy, xx = np.mgrid[0:S, 0:S].astype(np.float32)
+    nx = (xx - S * 0.5) / (S * 0.5)
+    ny = (yy - S * 0.5) / (S * 0.5)
+    r2 = np.clip(nx * nx + ny * ny, 0.0, 2.0)
+    vig = np.clip(1.06 - 0.24 * r2, 0.68, 1.04)
+    c_arr = np.asarray(canvas, dtype=np.float32)
+    c_arr[..., :3] = np.clip(c_arr[..., :3] * vig[..., None], 0.0, 255.0)
+    canvas = Image.fromarray(c_arr.astype(np.uint8), mode="RGBA")
+
+    # Crisp 3x3 tile grid seams so 1x1 connector footprint is unmistakable
+    grid_layer = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(grid_layer)
+    for k in (1, 2):
+        pos = k * TILE_PX
+        gd.line([(pos, 0), (pos, S)], fill=(12, 16, 20, 150), width=4)
+        gd.line([(pos + 2, 0), (pos + 2, S)], fill=(110, 125, 145, 55), width=2)
+        gd.line([(0, pos), (S, pos)], fill=(12, 16, 20, 150), width=4)
+        gd.line([(0, pos + 2), (S, pos + 2)], fill=(110, 125, 145, 55), width=2)
+    canvas = Image.alpha_composite(canvas, grid_layer)
+
+    # Tile center helper (cols 0..2, rows 0..2), nudged slightly inward for clean border margins
+    def tile_center(col, row):
+        xs = (TILE_PX * 0.54, TILE_PX * 1.50, TILE_PX * 2.46)
+        ys = (TILE_PX * 0.58, TILE_PX * 1.52, TILE_PX * 2.44)
+        return (xs[col], ys[row])
+
+    # Load CFH entity layers
+    g_sh   = Image.open(ENTITY_DIR / "gtu-plate-shadow.png").convert("RGBA")
+    g_base = Image.open(ENTITY_DIR / "gtu-plate-base.png").convert("RGBA")
+    g_wear = Image.open(ENTITY_DIR / "gtu-plate-wear.png").convert("RGBA")
+
+    h_sh   = Image.open(ENTITY_DIR / "hatch-shadow.png").convert("RGBA")
+    h_pit  = Image.open(ENTITY_DIR / "hatch-pit.png").convert("RGBA")
+    h_base = Image.open(ENTITY_DIR / "hatch-frame-base.png").convert("RGBA")
+    h_wear = Image.open(ENTITY_DIR / "hatch-frame-wear.png").convert("RGBA")
+    h_trim = Image.open(ENTITY_DIR / "hatch-trim.png").convert("RGBA")
+
+    arrow_frames = {
+        d: Image.open(ENTITY_DIR / f"arrow-frame-{d}.png").convert("RGBA")
+        for d in ("n", "e", "s", "w")
+    }
+    arrows = {
+        d: Image.open(ENTITY_DIR / f"arrow-{d}.png").convert("RGBA")
+        for d in ("n", "e", "s", "w")
+    }
+
+    # Tier tint palettes from compat/packs/vanilla.lua (slightly boosted arrow glow for thumb pop)
+    T1 = {
+        "plate": (0.74, 0.75, 0.69),
+        "trim":  (0.92, 0.56, 0.20),
+        "arrow": (1.00, 0.85, 0.28),
+        "pipe":  None,
+        "pit":   (0.86, 0.88, 0.90),
+        "dash":  (255, 206, 62),
+        "glow":  (255, 168, 30),
+    }
+    T2 = {
+        "plate": (0.46, 0.57, 0.72),
+        "trim":  (0.20, 0.80, 0.98),
+        "arrow": (0.44, 0.97, 1.00),
+        "pipe":  (0.68, 0.80, 0.98),
+        "pit":   (0.62, 0.74, 0.92),
+        "dash":  (74, 234, 255),
+        "glow":  (24, 180, 235),
+    }
+
+    # Helper to paste a 128x128 entity sprite so its plate center (CX, CY) lands on (cx, cy)
+    def paste_entity_layer(dst, im, cx, cy, sc=ENT_SC, dx_hr=0.0, dy_hr=0.0):
+        nw = int(round(im.width * sc))
+        nh = int(round(im.height * sc))
+        rim = im.resize((nw, nh), Image.Resampling.LANCZOS)
+        ox = int(round(cx - (CX - dx_hr) * sc))
+        oy = int(round(cy - (CY - dy_hr) * sc))
+        dst.alpha_composite(rim, (ox, oy))
+
+    # 2. Glowing dashed underground connection traces (drawn beneath plates)
+    def draw_dashed_link(glow_dst, line_dst, p0, p1, color_rgb, glow_rgb, dash_len=20, gap_len=14, width=9):
+        x0, y0 = p0
+        x1, y1 = p1
+        dx, dy = x1 - x0, y1 - y0
+        dist = float(np.hypot(dx, dy))
+        if dist < 1e-3:
+            return
+        ux, uy = dx / dist, dy / dist
+        gdraw = ImageDraw.Draw(glow_dst)
+        ldraw = ImageDraw.Draw(line_dst)
+        t = 0.0
+        while t < dist:
+            t_end = min(t + dash_len, dist)
+            a = (x0 + ux * t, y0 + uy * t)
+            b = (x0 + ux * t_end, y0 + uy * t_end)
+            # Soft wide glow
+            gdraw.line([a, b], fill=glow_rgb + (120,), width=width + 10)
+            # Dark crisp backing outline for readability over concrete & crossings
+            ldraw.line([a, b], fill=(10, 14, 18, 235), width=width + 6)
+            # Solid clean core dash (no thin split highlight stripe)
+            ldraw.line([a, b], fill=color_rgb + (255,), width=width)
+            t += dash_len + gap_len
+
+    glow_layer = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    dash_layer = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+
+    c00 = tile_center(0, 0)
+    c10 = tile_center(1, 0)
+    c20 = tile_center(2, 0)
+    c01 = tile_center(0, 1)
+    c21 = tile_center(2, 1)
+    c12 = tile_center(1, 2)
+    c22 = tile_center(2, 2)
+
+    # Cyan network underneath (with an intentional underpass gap at the amber X-crossing)
+    draw_dashed_link(glow_layer, dash_layer, (c01[0] + 56, c01[1]), (c10[0] - 20, c01[1]), T2["dash"], T2["glow"], dash_len=19, gap_len=13, width=9)
+    draw_dashed_link(glow_layer, dash_layer, (c10[0] + 20, c01[1]), (c21[0] - 56, c21[1]), T2["dash"], T2["glow"], dash_len=19, gap_len=13, width=9)
+    draw_dashed_link(glow_layer, dash_layer, (c21[0], c21[1] + 40), (c22[0], c22[1] - 40), T2["dash"], T2["glow"], dash_len=19, gap_len=13, width=9)
+
+    # Amber network on top (passing straight across the center tile without mixing)
+    draw_dashed_link(glow_layer, dash_layer, (c00[0] + 58, c10[1]), (c10[0] - 58, c10[1]), T1["dash"], T1["glow"], dash_len=18, gap_len=12, width=9)
+    draw_dashed_link(glow_layer, dash_layer, (c10[0] + 58, c10[1]), (c20[0] - 58, c10[1]), T1["dash"], T1["glow"], dash_len=18, gap_len=12, width=9)
+    draw_dashed_link(glow_layer, dash_layer, (c10[0], c10[1] + 40), (c12[0], c12[1] - 40), T1["dash"], T1["glow"], dash_len=19, gap_len=13, width=9)
+
+    glow_layer = glow_layer.filter(ImageFilter.GaussianBlur(radius=6.0))
+    canvas = Image.alpha_composite(canvas, glow_layer)
+    canvas = Image.alpha_composite(canvas, dash_layer)
+
+    # 3. Surface pipe stubs entering/leaving outer edges behind edge GTUs
+    pipe_h_path = base_gfx / "entity" / "pipe" / "pipe-straight-horizontal.png"
+    pipe_v_path = base_gfx / "entity" / "pipe" / "pipe-straight-vertical.png"
+    pipe_h_img = Image.open(pipe_h_path).convert("RGBA") if pipe_h_path.exists() else None
+    pipe_v_img = Image.open(pipe_v_path).convert("RGBA") if pipe_v_path.exists() else None
+
+    # GTU plate shift in HR px (exact match to shared.GTU_PLATE_SHIFT)
+    GTU_SHIFT_Y = {"n": -4.0, "e": 3.5, "s": 2.5, "w": 3.5}
+    PTG_FILE = {
+        "n": "pipe-to-ground-up.png",
+        "e": "pipe-to-ground-right.png",
+        "s": "pipe-to-ground-down.png",
+        "w": "pipe-to-ground-left.png",
+    }
+
+    def draw_pipe_stub(col, row, side, tier):
+        cx, cy = tile_center(col, row)
+        if side in ("w", "e") and pipe_h_img is not None:
+            im = _tint_rgba(pipe_h_img, tier["pipe"]) if tier["pipe"] else pipe_h_img
+            off = -64.0 if side == "w" else 64.0
+            paste_entity_layer(canvas, im, cx, cy, dx_hr=off, dy_hr=-GTU_SHIFT_Y[side])
+        elif side == "s" and pipe_v_img is not None:
+            im = _tint_rgba(pipe_v_img, tier["pipe"]) if tier["pipe"] else pipe_v_img
+            paste_entity_layer(canvas, im, cx, cy, dx_hr=0.0, dy_hr=64.0 - GTU_SHIFT_Y["s"])
+
+    def draw_gtu(col, row, facing, arrow_dirs, tier):
+        cx, cy = tile_center(col, row)
+        pdy = GTU_SHIFT_Y[facing]
+        # Plate sits at tile center (cx, cy); source pipe-to-ground shifts by -pdy
+        paste_entity_layer(canvas, g_sh, cx, cy)
+        paste_entity_layer(canvas, _tint_rgba(g_base, tier["plate"]), cx, cy)
+        paste_entity_layer(canvas, g_wear, cx, cy)
+        ptg_path = base_gfx / "entity" / "pipe-to-ground" / PTG_FILE[facing]
+        if ptg_path.exists():
+            ptg = Image.open(ptg_path).convert("RGBA")
+            if tier["pipe"]:
+                ptg = _tint_rgba(ptg, tier["pipe"])
+            paste_entity_layer(canvas, ptg, cx, cy, dy_hr=-pdy)
+        for d in arrow_dirs:
+            paste_entity_layer(canvas, arrow_frames[d], cx, cy)
+            paste_entity_layer(canvas, _tint_rgba(arrows[d], tier["arrow"]), cx, cy)
+
+    def draw_utu(col, row, pipe_file, arrow_dirs, tier):
+        cx, cy = tile_center(col, row)
+        paste_entity_layer(canvas, h_sh, cx, cy)
+        paste_entity_layer(canvas, h_pit, cx, cy)
+        pipe_path = base_gfx / "entity" / "pipe" / pipe_file
+        if pipe_path.exists():
+            # Match sprites.lua pit crop (37, 40, 91, 84) scaled by 0.44 @ (64, 74.5)
+            pc = Image.open(pipe_path).convert("RGBA").crop((37, 40, 91, 84))
+            pc = _tint_rgba(pc, tier["pit"])
+            nw = int(round(54 * 0.44 * 2 * ENT_SC))
+            nh = int(round(44 * 0.44 * 2 * ENT_SC))
+            pcr = pc.resize((nw, nh), Image.Resampling.LANCZOS)
+            canvas.alpha_composite(pcr, (int(round(cx - nw * 0.5)), int(round(cy - nh * 0.5))))
+        paste_entity_layer(canvas, _tint_rgba(h_base, tier["plate"]), cx, cy)
+        paste_entity_layer(canvas, h_wear, cx, cy)
+        paste_entity_layer(canvas, _tint_rgba(h_trim, tier["trim"]), cx, cy)
+        for d in arrow_dirs:
+            paste_entity_layer(canvas, arrow_frames[d], cx, cy)
+            paste_entity_layer(canvas, _tint_rgba(arrows[d], tier["arrow"]), cx, cy)
+
+    # Render back-to-front (row 0, row 1, row 2) for natural 45-degree occlusion
+    # Row 0: T1 Amber network (GTU-W -- UTU T-junction -- GTU-E)
+    draw_pipe_stub(0, 0, "w", T1)
+    draw_pipe_stub(2, 0, "e", T1)
+    draw_gtu(0, 0, "w", ("e",), T1)
+    draw_utu(1, 0, "pipe-t-down.png", ("w", "e", "s"), T1)
+    draw_gtu(2, 0, "e", ("w",), T1)
+
+    # Row 1: T2 Cyan network (GTU-W -- [passes under amber!] -- UTU Corner W+S)
+    draw_pipe_stub(0, 1, "w", T2)
+    draw_gtu(0, 1, "w", ("e",), T2)
+    draw_utu(2, 1, "pipe-corner-down-left.png", ("w", "s"), T2)
+
+    # Row 2: T1 GTU-S (col 1) and T2 GTU-S (col 2); (0, 2) stays open walkable concrete.
+    # South vertical pipe stubs render AFTER GTUs to match Factorio's 45-deg occlusion order.
+    draw_gtu(1, 2, "s", ("n",), T1)
+    draw_gtu(2, 2, "s", ("n",), T2)
+    draw_pipe_stub(1, 2, "s", T1)
+    draw_pipe_stub(2, 2, "s", T2)
+
+    # 4. Authentic vanilla Alt-mode fluid icons (no circles/rings, subtle silhouette shadow)
+    def draw_fluid_icon(icon_path, cx, cy, size=56):
+        if not icon_path.exists():
+            return
+        icon = _load_fluid_icon(icon_path).resize((size, size), Image.Resampling.LANCZOS)
+        # Soft dark drop shadow from the icon's own alpha silhouette
+        alpha = icon.split()[3]
+        shadow = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        shadow.paste((0, 0, 0, 165), (0, 0), mask=alpha)
+        pad = 8
+        sh_canv = Image.new("RGBA", (size + pad * 2, size + pad * 2), (0, 0, 0, 0))
+        sh_canv.alpha_composite(shadow, (pad, pad + 3))
+        sh_canv = sh_canv.filter(ImageFilter.GaussianBlur(radius=2.5))
+        canvas.alpha_composite(sh_canv, (int(round(cx - size * 0.5 - pad)), int(round(cy - size * 0.5 - pad))))
+        canvas.alpha_composite(icon, (int(round(cx - size * 0.5)), int(round(cy - size * 0.5))))
+
+    fluid_dir = base_gfx / "icons" / "fluid"
+    # Centered Alt-mode fluid icons on bottom GTUs, clear of north chevrons
+    draw_fluid_icon(fluid_dir / "heavy-oil.png", c12[0], c12[1] + 18, size=56)
+    draw_fluid_icon(fluid_dir / "water.png",     c22[0], c22[1] + 18, size=56)
+
+    # 5. Subtle dark industrial outer border bevel (reads crisply on both light & dark themes)
+    border = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    brd = ImageDraw.Draw(border)
+    brd.rectangle([0, 0, S - 1, S - 1], outline=(16, 20, 26, 255), width=6)
+    brd.rectangle([4, 4, S - 5, S - 5], outline=(98, 112, 128, 130), width=2)
+    canvas = Image.alpha_composite(canvas, border)
+
+    out_path = ROOT / "thumbnail.png"
+    thumb = canvas.resize((OUT_SIZE, OUT_SIZE), Image.Resampling.LANCZOS)
+    thumb.save(out_path, "PNG")
+    print(f"Generated {out_path} ({thumb.size[0]}x{thumb.size[1]} PNG)")
+
+
 def main():
+    parser = argparse.ArgumentParser(description="Generate Compact Fluid Handling sprites and thumbnail.")
+    parser.add_argument(
+        "--thumbnail-only",
+        action="store_true",
+        help="Only regenerate root thumbnail.png without touching graphics/ assets.",
+    )
+    args = parser.parse_args()
+
     t0 = time.time()
+    if args.thumbnail_only:
+        gen_thumbnail()
+        print(f"Done in {time.time() - t0:.1f}s.")
+        return
+
     clean_old_entity_pngs()
     print("Rendering unified Factorio-native vault plates, hatches & aligned faux-45 chevrons...")
     gen_all_entities()
     print("Rendering 64x64 icons & 256x256 tech icon...")
     gen_icons()
     gen_tech_icon()
+    print("Rendering 288x288 mod portal thumbnail...")
+    gen_thumbnail()
     files = sorted(p.relative_to(GFX) for p in GFX.rglob("*.png"))
-    print(f"\nGenerated {len(files)} PNG files in {time.time() - t0:.1f}s.")
+    print(f"\nGenerated {len(files)} PNG files + thumbnail.png in {time.time() - t0:.1f}s.")
 
 
 if __name__ == "__main__":

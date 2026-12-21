@@ -1,5 +1,7 @@
 -- Bob's Logistics, Bob's + Angel's, and Artisanal Reskins: Bob's compatibility pack descriptor.
 
+local compat_valves = require("compat.valves")
+
 ---@type CFH.CompatPack
 return {
   id = "bobs_angels",
@@ -88,7 +90,7 @@ return {
               { "logistic-science-pack",   1 },
             },
           },
-          extra_unlocks = { "cfh-ug-one-way-valve", "cfh-ug-small-pump-1" },
+          extra_unlocks = { "cfh-ug-small-pump-1" },
         },
         reskin = {
           required_mod = "reskins-bobs",
@@ -509,26 +511,23 @@ return {
 
       tiers = tiers,
 
-      valve = {
-        name = "cfh-ug-one-way-valve",
+      valves = compat_valves.build_valves(env, {
         tier_id = "b1",
-        source_valve = has_angels and "angels-valve-one-way" or "bob-valve",
-        regular_pipe_name = "pipe",
-        default_flow_rate = 300 / 60,
-        max_health = 150,
-        volume = has_angels and 1000 or 200,
         plate_tint = { r = 0.74, g = 0.75, b = 0.69, a = 1 },
-        trim_tint  = { r = 0.96, g = 0.74, b = 0.20, a = 1 },
-        item_order = has_angels and "a[valve]-e[cfh-valve]" or "a[pipe]-e[cfh-valve]",
-        stack_size = 50,
-        recipe = {
-          energy_required = 1.5,
-          ingredients = {
-            { type = "item", name = "pipe-to-ground",  amount = 2 },
-            { type = "item", name = "iron-gear-wheel", amount = 1 },
-          },
+        regular_pipe_name = "pipe",
+        ug_pipe_item = "pipe-to-ground",
+        item_order_prefix = has_angels and "a[valve]-e[cfh-valve]" or "a[pipe]-e[cfh-valve]",
+        unlock_in_tech = "cfh-fluid-handling-1",
+        native_valves = has_angels and {
+          { id = "one-way",  source_valve = "angels-valve-one-way",  volume = 1000 },
+          { id = "overflow", source_valve = "angels-valve-overflow", threshold = 0.8, volume = 1000 },
+          { id = "top-up",   source_valve = "angels-valve-top-up",   threshold = 0.5, volume = 1000 },
+        } or {
+          { id = "one-way",  source_valve = "bob-valve",          volume = 100 },
+          { id = "overflow", source_valve = "bob-overflow-valve", threshold = 0.8, volume = 100 },
+          { id = "top-up",   source_valve = "bob-topup-valve",    threshold = 0.8, volume = 100 },
         },
-      },
+      }),
 
       pumps = pumps,
     }

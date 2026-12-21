@@ -133,14 +133,14 @@ for idx, tier in ipairs(shared.TIERS) do
   end
 end
 
-local vcfg = shared.VALVE
-if vcfg then
+for _, vcfg in ipairs(shared.VALVES) do
+  local desc_key = vcfg.desc_key or "entity-description.cfh-ug-one-way-valve"
   table.insert(items, {
     type = "item",
     name = vcfg.name,
     icons = sprites.make_valve_icons(vcfg.plate_tint, vcfg.trim_tint),
     localised_name = vcfg.localised_name,
-    localised_description = { "entity-description.cfh-ug-one-way-valve", tostring(vcfg.distance) },
+    localised_description = { desc_key, tostring(vcfg.distance) },
     subgroup = vcfg.subgroup,
     order = vcfg.item_order,
     place_result = vcfg.name .. "-auto",

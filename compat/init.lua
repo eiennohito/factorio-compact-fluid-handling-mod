@@ -153,20 +153,26 @@ function M.normalize_config(pack, raw_cfg, _env)
     defaults.default_guide_category = default_tier and ("cfh-guide-" .. default_tier.id) or "cfh-guide-base"
   end
 
-  local valve = nil
-  local raw_valve = raw_cfg.valve
-  if raw_valve then
-    valve = copy_table(raw_valve)
-    assert(type(valve.name) == "string" and valve.name ~= "", "Pack '" .. pack.id .. "' valve missing name")
-    assert(valve.tier_id and tier_map[valve.tier_id], "Pack '" .. pack.id .. "' valve references unknown tier_id '" .. tostring(valve.tier_id) .. "'")
-    valve.distance = valve.distance or tier_map[valve.tier_id].utu_distance
-    valve.volume = valve.volume or 200
-    valve.max_health = valve.max_health or 150
-    valve.default_flow_rate = valve.default_flow_rate or (300 / 60)
-    valve.regular_pipe_name = valve.regular_pipe_name or tier_map[valve.tier_id].regular_pipe_entity or "pipe"
-    valve.subgroup = valve.subgroup or defaults.valve_subgroup
-    valve.stack_size = valve.stack_size or 50
-    valve.localised_name = valve.localised_name or { "entity-name.cfh-ug-one-way-valve" }
+  local valves = {}
+  local seen_valve_ids = {}
+  for idx, raw_v in ipairs(raw_cfg.valves or {}) do
+    local v = copy_table(raw_v)
+    v.id = tostring(v.id or v.mode or "one-way")
+    assert(not seen_valve_ids[v.id], "Pack '" .. pack.id .. "' duplicate valve id: " .. v.id)
+    seen_valve_ids[v.id] = true
+    assert(type(v.name) == "string" and v.name ~= "", "Pack '" .. pack.id .. "' valve '" .. v.id .. "' missing name")
+    assert(v.tier_id and tier_map[v.tier_id], "Pack '" .. pack.id .. "' valve '" .. v.name .. "' references unknown tier_id '" .. tostring(v.tier_id) .. "'")
+    v.mode = v.mode or "one-way"
+    v.distance = v.distance or tier_map[v.tier_id].utu_distance
+    v.volume = v.volume or 200
+    v.max_health = v.max_health or 150
+    v.default_flow_rate = v.default_flow_rate or 20
+    v.regular_pipe_name = v.regular_pipe_name or tier_map[v.tier_id].regular_pipe_entity or "pipe"
+    v.subgroup = v.subgroup or defaults.valve_subgroup
+    v.stack_size = v.stack_size or 50
+    v.localised_name = v.localised_name or { "entity-name.cfh-ug-one-way-valve" }
+    v.desc_key = v.desc_key or "entity-description.cfh-ug-one-way-valve"
+    valves[idx] = v
   end
 
   local pumps = {}
@@ -195,7 +201,7 @@ function M.normalize_config(pack, raw_cfg, _env)
     defaults = defaults,
     tiers = tiers,
     tier_map = tier_map,
-    valve = valve,
+    valves = valves,
     pumps = pumps,
   }
 end

@@ -3,8 +3,9 @@
   "version": "1.0.1",
   "title": "Compact Fluid Handling",
   "author": "eiennohito",
+  "homepage": "https://github.com/eiennohito/factorio-compact-fluid-handling-mod",
   "factorio_version": "2.1",
-  "description": "Compact 1x1 surface and underground fluid connectors with smart autoconnect, interactive directional guides, scaled connector costs, underground valves, and compatibility for Vanilla/Space Age, Nullius, Krastorio 2, Bob's/Angel's, Pyanodons, Space Exploration, and Ultracube.",
+  "description": "Keep underground pipes and their junctions below ground (where they belong). Built using only two basic items and an auto-connect system that minimizes the required number of clicks in most cases.",
   "dependencies": [
     "base >= 2.1",
     "? nullius >= 2.0.0",
@@ -20,6 +21,8 @@
     "? space-exploration >= 0.7.0",
     "? Ultracube >= 0.8.0",
     "? configurable-valves >= 2.0.0",
+    "? valves >= 3.0.0",
+    "? valves-lib >= 2.0.0",
     "? reskins-framework >= 0.2.0",
     "? reskins-nullius >= 0.2.0"
   ]

@@ -825,16 +825,32 @@ local function make_ug_pump(cfg)
   data:extend(to_extend)
 end
 
--- Underground One-Way Valve
-local vcfg = shared.VALVE
-if vcfg then
+-- Underground Valves (generated only when a valve mod or overhaul provides source valves)
+local mv_data = data.raw["mod-data"] and data.raw["mod-data"]["mod-valves"] or nil
+for _, vcfg in ipairs(shared.VALVES) do
   local valve_guide_cat = shared.flow_control_guide_category(vcfg)
   local valve_icons = sprites.make_valve_icons(vcfg.plate_tint, vcfg.trim_tint)
   local valve_anims = sprites.make_valve_animations(vcfg.plate_tint, vcfg.trim_tint, nil, vcfg.regular_pipe_name)
   local valve_plate = sprites.make_hatch_plate_pictures(vcfg.plate_tint, vcfg.trim_tint)
   local valve_top_anims = sprites.make_valve_top_animations(vcfg.plate_tint, vcfg.trim_tint, nil, vcfg.regular_pipe_name)
-  local valve_loc_desc = { "entity-description.cfh-ug-one-way-valve", tostring(vcfg.distance) }
+  local desc_key = vcfg.desc_key or "entity-description.cfh-ug-one-way-valve"
+  local valve_loc_desc = { desc_key, tostring(vcfg.distance) }
   local variants = shared.flow_control_variants(vcfg)
+
+  local all_variant_names = {}
+  for _, v in ipairs(variants) do
+    table.insert(all_variant_names, v.name)
+  end
+
+  local function pastable_others(self_name)
+    local list = {}
+    for _, n in ipairs(all_variant_names) do
+      if n ~= self_name then
+        table.insert(list, n)
+      end
+    end
+    return list
+  end
 
   local valve_auto = make_flow_control_cursor_tank({
     auto_name = vcfg.name .. "-auto",
@@ -890,17 +906,21 @@ if vcfg then
       fast_replaceable_group = "pipe",
       collision_box = { { -0.29, -0.29 }, { 0.29, 0.29 } },
       selection_box = { { -0.5, -0.5 }, { 0.5, 0.5 } },
-      mode = "one-way",
+      mode = vcfg.mode,
       flow_rate = vcfg.default_flow_rate,
       show_fluid_visualization_when_in_cursor = true,
       integration_patch_render_layer = "floor",
       integration_patch = util.table.deepcopy(valve_plate),
       animations = util.table.deepcopy(valve_top_anims),
+      additional_pastable_entities = pastable_others(v.name),
       fluid_box = {
         volume = vcfg.volume,
         pipe_connections = { valve_pc_in, valve_pc_out },
       },
     }
+    if vcfg.mode ~= "one-way" and vcfg.threshold ~= nil then
+      valve.threshold = vcfg.threshold
+    end
     if HAS_SE and vcfg.se_allow_in_space == true then
       valve.se_allow_in_space = true
     end
@@ -914,6 +934,13 @@ if vcfg then
       valve.order = hidden_order("cfh-z-var-" .. v.name)
     end
     table.insert(to_extend, valve)
+
+    if vcfg.register_valves_lib and mv_data and mv_data.data and mv_data.data.valves then
+      mv_data.data.valves[v.name] = {
+        name = v.name,
+        ignore_techs = true,
+      }
+    end
   end
 
   data:extend(to_extend)

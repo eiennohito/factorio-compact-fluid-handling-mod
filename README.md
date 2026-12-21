@@ -1,37 +1,47 @@
 # Compact Fluid Handling
 
-Compact Fluid Handling (CFH) brings the underground junctions of **Advanced Fluid Handling** to Factorio 2.1 with a simpler building workflow. Where AFH gives you separate fittings to select and rotate, CFH lets you build every straight, corner, T-junction and four-way junction with **two connector types**.
+Keep underground pipes and their junctions below ground (where they belong). Built using only two basic items and an auto-connect system that minimizes the required number of clicks in most cases.
 
-| Use this 1×1 connector | When you need |
+| Entity | Function |
 | --- | --- |
-| **Underground Connector** | Up to four underground connections, with adjacent surface pipes left alone |
-| **Surface Connector** | The same underground options plus one surface connection to a machine or pipe |
-
-Add an underground pump or one-way valve when you need flow control.
+| Underground Connector | Up to 4 underground ports (N/E/S/W), isolated from adjacent surface pipes |
+| Surface Connector | 1 surface port (machine, tank, or pipe) plus up to 4 underground ports |
+| Underground Small Pump | 1×1 powered inline underground pump (supports overflow, top-up, and one-way modes with Configurable Valves) |
+| Underground Valves | 1×1 underground one-way, overflow, and top-up valves; enabled when Valves (`valves`) or an overhaul with built-in valves (Bob's, Angel's, Pyanodons) is active, inheriting that mod's flow rates, thresholds, and settings |
 
 ## Placement and controls
 
-Follow the yellow guides and place a connector. CFH picks the underground directions automatically, favoring compatible pipes you just placed and avoiding known fluid conflicts. It can use a machine's recipe to tell which fluid belongs on an empty line.
+The goal is Factorio-native building flow: place connectors and branch lines without stopping to swap fittings or manually wire every tile.
 
-To override a connection, hold **Ctrl** and press a movement key. The directions are **absolute**. Even after you rotate a connector to face east, **Ctrl + W** still toggles north.
+Auto-connect handles most of the work. It follows the line you are actively building, checks nearby pipes, machine recipes, and ghosts for fluid compatibility so different fluids do not merge, and turns existing straight runs or corners into T-junctions or 4-way crosses when you branch off them. Yellow guides show where a connector can reach and align while you aim; auto-connect decides the actual fluid-compatible links on placement.
+
+When you want explicit control, `R` rotates the current connector state while the `Ctrl+W/A/S/D` toggle keys always refer to map-absolute directions (`Ctrl+W` always toggles north, even if the connector is rotated east).
 
 | Action | Default controls |
 | --- | --- |
-| Toggle north, west, south or east | **Ctrl + W, A, S or D**, respectively, or **Ctrl + an arrow key** |
-| Adjust the next placement | Use the direction keys while holding a connector. Auto-connect resumes after placement. |
-| Edit a connector or ghost | Hover with an empty hand and use the same shortcuts. |
-| Rotate the surface port or a manual layout | **R** |
-| Reuse a layout | **Shift + right-click** to copy, **Shift + left-click** to paste, or save a blueprint |
+| Toggle north, west, south, or east underground port | `Ctrl+W`, `Ctrl+A`, `Ctrl+S`, `Ctrl+D`, or `Ctrl+Arrow` |
+| Adjust next placement | Use direction keys while holding a connector (auto-connect resumes after placing) |
+| Edit an existing connector or ghost | Hover with an empty hand and use the same shortcuts (linked neighbor updates when possible) |
+| Rotate surface port or manual layout | `R` |
+| Copy / paste / save layout | `Shift+RMB` / `Shift+LMB`, blueprints, ghosts, undo, and upgrade planners |
 
-See the [player guide](dev/mod-portal.md) for a building example, connector costs and overhaul support.
+See [dev/mod-portal.md](dev/mod-portal.md) for connector costs, ranges, startup settings, and overhaul compatibility.
 
 ## Reporting a connection problem
 
-Include your Factorio and mod versions, active overhauls and pipe tier settings. A small blueprint helps reproduce the layout. Include the order you placed or pipetted the pipes, which ones were ghosts, and what the yellow guides showed. Placement history can change which pipe wins when several are in range.
+Include your Factorio and mod versions, active overhauls, and pipe tier settings. A small blueprint helps reproduce the layout. Include the order you placed or pipetted the pipes, which ones were ghosts, and what the yellow guides showed—placement history can change which pipe wins when several are in range.
 
 ## Working from source
 
-The repository root is the mod directory. For a development install, link it into your Factorio mods directory as `compact-fluid-handling`. Use a separate test save.
+The repository root is the mod directory. For a development install, link it into your Factorio mods directory as `compact-fluid-handling` and use a separate test save.
 
 - [Test suite](tests/README.md) covers running individual cases and adding regression tests.
 - [Implementation notes](dev/docs/internals/README.md) trace a placement from preview through fluid checks and inventory changes.
+
+## Credits
+
+Inspired by Advanced Fluid Handling, which pioneered compact underground pipe junctions in Factorio.
+
+## License
+
+Licensed under the [MIT License](LICENSE).

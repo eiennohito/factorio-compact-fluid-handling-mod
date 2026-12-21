@@ -636,7 +636,7 @@ local function make_valve_dir_anim(plate_tint, trim_tint, sfx, source_pipe_pictu
     table.insert(layers, tile_layer("hatch-shadow.png", nil, { draw_as_shadow = true }))
     table.insert(layers, tile_layer("hatch-pit.png"))
   end
-  local fallback_pipe = (shared.VALVE and shared.VALVE.regular_pipe_name)
+  local fallback_pipe = (shared.VALVES[1] and shared.VALVES[1].regular_pipe_name)
     or (shared.TIERS[1] and (shared.TIERS[1].regular_pipe_entity or shared.TIERS[1].regular_pipe_item))
     or "pipe"
   local pipe_pic = resolve_source_pipe_pic(source_pipe_pictures, nil, pipe_key, regular_pipe_name or fallback_pipe)

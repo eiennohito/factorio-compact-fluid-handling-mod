@@ -1,5 +1,7 @@
 -- Pyanodons (pyindustry + optional pycoalprocessing / pyhightech) compatibility pack descriptor.
 
+local compat_valves = require("compat.valves")
+
 ---@type CFH.CompatPack
 return {
   id = "pyanodons",
@@ -78,7 +80,7 @@ return {
             time = 20,
             ingredients = p1_ingredients,
           },
-          extra_unlocks = { "cfh-ug-one-way-valve", "cfh-ug-small-pump-1" },
+          extra_unlocks = { "cfh-ug-small-pump-1" },
         },
       },
       {
@@ -213,27 +215,20 @@ return {
 
       tiers = tiers,
 
-      valve = {
-        name = "cfh-ug-one-way-valve",
+      valves = compat_valves.build_valves(env, {
         tier_id = "p1",
-        source_valve = "py-check-valve",
-        regular_pipe_name = "pipe",
-        default_flow_rate = 200,
-        max_health = 150,
-        volume = 200,
         plate_tint = { r = 0.74, g = 0.75, b = 0.69, a = 1 },
-        trim_tint  = { r = 0.96, g = 0.74, b = 0.20, a = 1 },
+        regular_pipe_name = "pipe",
+        ug_pipe_item = "pipe-to-ground",
         subgroup = "py-pipes",
-        item_order = "pipe[niobium]-flow-d",
-        stack_size = 50,
-        recipe = {
-          energy_required = 2,
-          ingredients = {
-            { type = "item", name = "py-check-valve", amount = 1 },
-            { type = "item", name = "pipe-to-ground", amount = 2 },
-          },
+        item_order_prefix = "pipe[niobium]-flow-d",
+        unlock_in_tech = "cfh-fluid-handling-1",
+        native_valves = {
+          { id = "one-way",  source_valve = "py-check-valve",     default_flow_rate = 12000 / 60, volume = 100 },
+          { id = "overflow", source_valve = "py-overflow-valve",  threshold = 0.8, default_flow_rate = 12000 / 60, volume = 100 },
+          { id = "top-up",   source_valve = "py-underflow-valve", threshold = 0.8, default_flow_rate = 12000 / 60, volume = 100 },
         },
-      },
+      }),
 
       pumps = {
         {

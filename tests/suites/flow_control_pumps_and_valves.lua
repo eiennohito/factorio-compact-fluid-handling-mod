@@ -10,41 +10,53 @@ local cases = {}
 
 table.insert(cases, {
   name = "ug_valve_and_pump_connections_and_flow_rate",
-  description = "Underground one-way valve flow rate/connections (or omission in Nullius) and underground small pump I-ports",
+  description = "Underground valves piggyback on source valve mods (or are omitted when none active) and underground small pump I-ports",
   run = function(ctx)
     local surface = ctx.surface
     local t1_id = ctx.t1_id
 
-    local actual_rate = 0
-    local valve_ok
+    local no_setting_ok = (settings.startup["cfh-ug-valve-flow-rate"] == nil)
+    local last_rate = 0
+    local valve_ok = no_setting_ok
     if shared.HAS_UG_VALVE then
-      local v_out = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 4), position = { 0.5, -3.5 }, direction = D.north, force = "player" })
-      local v_ent = surface.create_entity({ name = shared.VALVE_NAME, position = { 0.5, 0.5 }, direction = D.north, force = "player" })
-      local v_in  = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 1), position = { 0.5, 3.5 }, direction = D.north, force = "player" })
-      local v_neighbors = (v_ent.valid and v_ent.fluidbox_neighbours and v_ent.fluidbox_neighbours[1]) or {}
-      local v_proto = prototypes.entity[shared.VALVE_NAME]
-      actual_rate = v_proto and v_proto.get_valve_flow_rate() or -1
-      local setting_rate = settings.startup["cfh-ug-valve-flow-rate"] and settings.startup["cfh-ug-valve-flow-rate"].value or 0
-      ---@type number
-      local exp_rate = 5
-      local src_valve = shared.VALVE and shared.VALVE.source_valve
-      if setting_rate > 0 then
-        exp_rate = setting_rate / 60
-      elseif src_valve and prototypes.entity[src_valve] then
-        exp_rate = prototypes.entity[src_valve].get_valve_flow_rate() or 5
-      elseif shared.VALVE and shared.VALVE.default_flow_rate then
-        exp_rate = shared.VALVE.default_flow_rate
+      local mv = prototypes.mod_data and prototypes.mod_data["mod-valves"]
+      local mv_valves = mv and mv.data and mv.data.valves or nil
+      for idx, vcfg in ipairs(shared.VALVES) do
+        local x = 0.5 + (idx - 1) * 2
+        local v_out = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 4), position = { x, -3.5 }, direction = D.north, force = "player" })
+        local v_ent = surface.create_entity({ name = vcfg.name, position = { x, 0.5 }, direction = D.north, force = "player" })
+        local v_in  = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 1), position = { x, 3.5 }, direction = D.north, force = "player" })
+        local v_neighbors = (v_ent and v_ent.valid and v_ent.fluidbox_neighbours and v_ent.fluidbox_neighbours[1]) or {}
+        local v_proto = prototypes.entity[vcfg.name]
+        local actual_rate = v_proto and v_proto.get_valve_flow_rate() or -1
+        last_rate = actual_rate
+        local src_proto = vcfg.source_valve and prototypes.entity[vcfg.source_valve] or nil
+        local exp_rate = (src_proto and src_proto.get_valve_flow_rate()) or vcfg.default_flow_rate or 20
+        local rate_ok = (math.abs(actual_rate - exp_rate) < 0.001)
+        local mode_ok = (v_proto ~= nil) and (v_proto.valve_mode == vcfg.mode)
+        local thresh_ok = true
+        if vcfg.mode ~= "one-way" then
+          local exp_thresh = (src_proto and src_proto.valve_threshold) or vcfg.threshold
+          thresh_ok = (exp_thresh == nil) or (v_proto and v_proto.valve_threshold ~= nil and math.abs(v_proto.valve_threshold - exp_thresh) < 0.001)
+        end
+        local vlib_ok = (not vcfg.register_valves_lib) or (mv_valves ~= nil and mv_valves[vcfg.name] ~= nil)
+        if not (v_in and v_in.valid and v_ent and v_ent.valid and v_out and v_out.valid
+          and v_ent.type == "valve" and #v_neighbors == 2 and rate_ok and mode_ok and thresh_ok and vlib_ok) then
+          valve_ok = false
+        end
       end
-      local rate_ok = (math.abs(actual_rate - exp_rate) < 0.001)
-      valve_ok = v_in.valid and v_ent.valid and v_out.valid and (v_ent.type == "valve") and (#v_neighbors == 2) and rate_ok
     else
-      valve_ok = (prototypes.entity[shared.VALVE_NAME] == nil)
-        and (prototypes.entity[shared.VALVE_NAME .. "-auto"] == nil)
-        and (prototypes.item[shared.VALVE_NAME] == nil)
-        and (prototypes.recipe[shared.VALVE_NAME] == nil)
+      for _, vname in ipairs({ "cfh-ug-one-way-valve", "cfh-ug-overflow-valve", "cfh-ug-top-up-valve" }) do
+        if prototypes.entity[vname] ~= nil
+          or prototypes.entity[vname .. "-auto"] ~= nil
+          or prototypes.item[vname] ~= nil
+          or prototypes.recipe[vname] ~= nil then
+          valve_ok = false
+        end
+      end
     end
 
-    local p_ent = surface.create_entity({ name = "cfh-ug-small-pump-1", position = { 5.5, 0.5 }, direction = D.north, force = "player" })
+    local p_ent = surface.create_entity({ name = "cfh-ug-small-pump-1", position = { 10.5, 0.5 }, direction = D.north, force = "player" })
     local p_cat = shared.tier_connection_category(t1_id)
     local p_ug_mask, _ = core.get_underground_port_mask(p_ent, p_cat)
     local pump_ok = p_ent and p_ent.valid and (p_ent.type == "pump") and (p_ug_mask == 5)
@@ -58,7 +70,7 @@ table.insert(cases, {
     end
 
     local ok = valve_ok and pump_ok and cv_ok
-    return ok, string.format("valve=%s(%.1f/s) pump=%s cv=%s", tostring(valve_ok), actual_rate * 60, tostring(pump_ok), tostring(cv_ok))
+    return ok, string.format("valve=%s(n=%d,%.1f/s) pump=%s cv=%s", tostring(valve_ok), #shared.VALVES, last_rate * 60, tostring(pump_ok), tostring(cv_ok))
   end,
 })
 

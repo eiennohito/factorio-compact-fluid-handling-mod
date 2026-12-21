@@ -373,11 +373,13 @@ function(event)
     local area = { { tx - 0.2, ty - 0.2 }, { tx + 0.2, ty + 0.2 } }
     for _, ge in ipairs(surface.find_entities_filtered({ area = area, type = "entity-ghost" })) do
       if ge.valid and shared.is_flow_control_entity(ge.ghost_name) then
+        local fcs_gh = shared.FLOW_CONTROL_SPEC[ge.ghost_name]
         storage.replaced_fc[player.index] = {
           is_ghost = true,
           ghost_name = ge.ghost_name,
           dir = ge.direction,
           pos = { x = ge.position.x, y = ge.position.y },
+          valve_threshold_override = (fcs_gh and fcs_gh.kind == "valve" and ge.ghost_prototype and ge.ghost_prototype.valve_mode ~= "one-way") and ge.valve_threshold_override or nil,
           tick = game.tick,
         }
         break
@@ -397,6 +399,7 @@ function(event)
             dir = e.direction,
             pos = { x = e.position.x, y = e.position.y },
             pump_state = (fcs.kind == "pump") and core.snapshot_pump_state(e) or nil,
+            valve_threshold_override = (fcs.kind == "valve" and e.type == "valve" and e.prototype.valve_mode ~= "one-way") and e.valve_threshold_override or nil,
             tick = game.tick,
           }
           break
@@ -1077,8 +1080,8 @@ if DEV_TOOLS_ENABLED and test_runner then
       player.insert({ name = shared.user_item_name(t.id, "gtu"), count = 50 })
       player.insert({ name = shared.user_item_name(t.id, "utu"), count = 50 })
     end
-    if shared.HAS_UG_VALVE then
-      player.insert({ name = shared.VALVE_NAME, count = 20 })
+    for _, vcfg in ipairs(shared.VALVES) do
+      player.insert({ name = vcfg.name, count = 20 })
     end
     for _, p in ipairs(shared.PUMPS) do
       player.insert({ name = p.name, count = 20 })

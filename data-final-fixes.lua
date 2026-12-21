@@ -17,15 +17,16 @@ for _, tier in ipairs(shared.TIERS) do
   end
 end
 
-local valve_item_cfg = shared.VALVE
-local valve_item = valve_item_cfg and data.raw.item and data.raw.item[valve_item_cfg.name] or nil
-if valve_item_cfg and valve_item then
-  local fallback_pipe_item = shared.TIERS[1] and shared.TIERS[1].regular_pipe_item or "pipe"
-  local src = (valve_item_cfg.source_valve and data.raw.item[valve_item_cfg.source_valve])
-    or data.raw.item[fallback_pipe_item]
-    or data.raw.item["pipe"]
-  if src and src.stack_size then
-    valve_item.stack_size = src.stack_size
+for _, vcfg in ipairs(shared.VALVES) do
+  local valve_item = data.raw.item and data.raw.item[vcfg.name] or nil
+  if valve_item then
+    local fallback_pipe_item = shared.TIERS[1] and shared.TIERS[1].regular_pipe_item or "pipe"
+    local src = (vcfg.source_valve and data.raw.item[vcfg.source_valve])
+      or data.raw.item[fallback_pipe_item]
+      or data.raw.item["pipe"]
+    if src and src.stack_size then
+      valve_item.stack_size = src.stack_size
+    end
   end
 end
 
@@ -41,26 +42,50 @@ for _, pcfg in ipairs(shared.PUMPS) do
   end
 end
 
-local valve_rate_cfg = shared.VALVE
-if valve_rate_cfg and data.raw.valve then
-  local setting = settings.startup["cfh-ug-valve-flow-rate"]
-  local override_per_sec = setting and tonumber(setting.value) or 0
-  local resolved_rate
-  if override_per_sec > 0 then
-    resolved_rate = override_per_sec / 60
-  else
-    local src_name = valve_rate_cfg.source_valve
-    local src_valve = src_name and data.raw.valve[src_name] or nil
-    if src_valve and src_valve.flow_rate then
-      resolved_rate = src_valve.flow_rate
-    else
-      resolved_rate = valve_rate_cfg.default_flow_rate or (300 / 60)
+-- Piggyback on each source valve's flow_rate, threshold, volume, health, resistances, and valves-lib description.
+if data.raw.valve then
+  for _, vcfg in ipairs(shared.VALVES) do
+    local src_valve = vcfg.source_valve and data.raw.valve[vcfg.source_valve] or nil
+    local resolved_rate = (src_valve and src_valve.flow_rate) or vcfg.default_flow_rate or 20
+    local resolved_threshold = (vcfg.mode ~= "one-way") and ((src_valve and src_valve.threshold) or vcfg.threshold) or nil
+    local resolved_volume = (src_valve and src_valve.fluid_box and src_valve.fluid_box.volume) or nil
+    local resolved_health = (src_valve and src_valve.max_health) or nil
+    local resolved_res = (src_valve and src_valve.resistances) or nil
+    local desc_key = vcfg.desc_key or "entity-description.cfh-ug-one-way-valve"
+
+    local v_auto = data.raw["storage-tank"] and data.raw["storage-tank"][vcfg.name .. "-auto"] or nil
+    if v_auto then
+      if resolved_volume and v_auto.fluid_box then
+        v_auto.fluid_box.volume = resolved_volume
+      end
+      if resolved_health then
+        v_auto.max_health = resolved_health
+      end
+      if resolved_res then
+        v_auto.resistances = util.table.deepcopy(resolved_res)
+      end
     end
-  end
-  for _, v in ipairs(shared.flow_control_variants(valve_rate_cfg)) do
-    local ve = data.raw.valve[v.name]
-    if ve then
-      ve.flow_rate = resolved_rate
+
+    for _, v in ipairs(shared.flow_control_variants(vcfg)) do
+      local ve = data.raw.valve[v.name]
+      if ve then
+        ve.flow_rate = resolved_rate
+        if resolved_threshold ~= nil then
+          ve.threshold = resolved_threshold
+        end
+        if resolved_volume and ve.fluid_box then
+          ve.fluid_box.volume = resolved_volume
+        end
+        if resolved_health then
+          ve.max_health = resolved_health
+        end
+        if resolved_res then
+          ve.resistances = util.table.deepcopy(resolved_res)
+        end
+        if vcfg.register_valves_lib then
+          ve.localised_description = { "", { desc_key, tostring(vcfg.distance) }, " ", { "valves.more-in-factoriopedia" } }
+        end
+      end
     end
   end
 end
@@ -192,17 +217,20 @@ for _, t in ipairs(shared.TIERS) do
   final_tier_arrow_tints[t.id] = util.table.deepcopy(t.arrow_tint)
 end
 
-local final_valve_trim = shared.VALVE and util.table.deepcopy(shared.VALVE.trim_tint) or nil
+local final_valve_trims = {}
+for _, vcfg_sprite in ipairs(shared.VALVES) do
+  final_valve_trims[vcfg_sprite.id] = util.table.deepcopy(vcfg_sprite.trim_tint)
+end
 local final_pump_trims = {}
 for _, pcfg in ipairs(shared.PUMPS) do
   final_pump_trims[pcfg.id] = util.table.deepcopy(pcfg.trim_tint)
 end
 
-local vcfg_sprite = shared.VALVE
-if vcfg_sprite then
-  local v_anims = sprites.make_valve_animations(vcfg_sprite.plate_tint, final_valve_trim, nil, vcfg_sprite.regular_pipe_name)
-  local v_plate = sprites.make_hatch_plate_pictures(vcfg_sprite.plate_tint, final_valve_trim)
-  local v_top_anims = sprites.make_valve_top_animations(vcfg_sprite.plate_tint, final_valve_trim, nil, vcfg_sprite.regular_pipe_name)
+for _, vcfg_sprite in ipairs(shared.VALVES) do
+  local v_trim = final_valve_trims[vcfg_sprite.id]
+  local v_anims = sprites.make_valve_animations(vcfg_sprite.plate_tint, v_trim, nil, vcfg_sprite.regular_pipe_name)
+  local v_plate = sprites.make_hatch_plate_pictures(vcfg_sprite.plate_tint, v_trim)
+  local v_top_anims = sprites.make_valve_top_animations(vcfg_sprite.plate_tint, v_trim, nil, vcfg_sprite.regular_pipe_name)
   for _, v in ipairs(shared.flow_control_variants(vcfg_sprite)) do
     local ve = data.raw.valve and data.raw.valve[v.name]
     if ve then
@@ -444,13 +472,13 @@ do
     end
   end
 
-  if shared.HAS_UG_VALVE then
+  for vid, vtint in pairs(final_valve_trims) do
     for _, sfx in ipairs(dirs) do
       table.insert(overlay_sprites, sprites.make_overlay_sprite(
-        "cfh-ov-valve-" .. sfx,
+        "cfh-ov-valve-" .. vid .. "-" .. sfx,
         "valve-frame-" .. sfx .. ".png",
         "valve-arrow-" .. sfx .. ".png",
-        final_valve_trim
+        vtint
       ))
     end
   end
@@ -714,8 +742,7 @@ do
     end
   end
 
-  local vcfg_sa = shared.VALVE
-  if vcfg_sa then
+  for _, vcfg_sa in ipairs(shared.VALVES) do
     local v_tier = shared.TIER_MAP[vcfg_sa.tier_id]
     local v_src_ptg = v_tier and data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][v_tier.source_pipe] or nil
     local v_ug_coll = extract_ug_collision_mask(v_src_ptg)

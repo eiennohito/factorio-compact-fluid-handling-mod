@@ -3574,6 +3574,10 @@ local function swap_fc_category_variant(fc_ent, fcs, target_name, player)
     return created, (created ~= nil and created.valid)
   end
 
+  local saved_threshold = nil
+  if fcs.kind == "valve" and (not is_gh) and fc_ent.type == "valve" and fc_ent.prototype.valve_mode ~= "one-way" then
+    saved_threshold = fc_ent.valve_threshold_override
+  end
   if fc_ent.unit_number then
     M.clear_overlays(fc_ent.unit_number)
   end
@@ -3593,6 +3597,9 @@ local function swap_fc_category_variant(fc_ent, fcs, target_name, player)
   end
   if fc_ent.valid and fc_ent ~= created then
     fc_ent.destroy()
+  end
+  if saved_threshold ~= nil and created.type == "valve" and created.prototype.valve_mode ~= "one-way" then
+    created.valve_threshold_override = saved_threshold
   end
   local real_lu = as_real_player(last_user)
   local real_pl = as_real_player(player)
@@ -4029,6 +4036,7 @@ function M.replace_flow_control_auto(entity, player, replaced_fc)
   entity.destroy()
 
   if not target_name then return nil, false end
+  local should_raise_built = is_cv_revive or (fc.kind == "valve" and script.active_mods["valves-lib"] ~= nil)
   local created = surface.create_entity({
     name = target_name,
     position = pos,
@@ -4038,7 +4046,7 @@ function M.replace_flow_control_auto(entity, player, replaced_fc)
     player = (undo_idx ~= nil) and real_player or gh_player,
     undo_index = undo_idx,
     create_build_effect_smoke = false,
-    raise_built = is_cv_revive,
+    raise_built = should_raise_built,
   })
   if not (created and created.valid) then
     if player and player.valid and not M.player_has_free_build(player) then
@@ -4066,6 +4074,10 @@ function M.replace_flow_control_auto(entity, player, replaced_fc)
       restore_cb = true,
       restore_cv_tracking = is_cv_revive,
     })
+  end
+  if replaced_fc and replaced_fc.valve_threshold_override ~= nil
+    and created.type == "valve" and created.prototype.valve_mode ~= "one-way" then
+    created.valve_threshold_override = replaced_fc.valve_threshold_override
   end
   if is_cv_revive then
     M.sync_cv_pump_gauges(created)

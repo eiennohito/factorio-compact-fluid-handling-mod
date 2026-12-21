@@ -1,5 +1,7 @@
 -- Ultracube: Age of Cube compatibility pack descriptor.
 
+local compat_valves = require("compat.valves")
+
 ---@type CFH.CompatPack
 return {
   id = "ultracube",
@@ -15,7 +17,7 @@ return {
     native_pipe_tier_isolation = false,
   },
 
-  build = function(_env)
+  build = function(env)
     return {
       defaults = {
         pipe_subgroup = "energy-pipe-distribution",
@@ -82,7 +84,7 @@ return {
                 { "cube-basic-contemplation-unit", 1 },
               },
             },
-            extra_unlocks = { "cfh-ug-one-way-valve", "cfh-ug-small-pump-1" },
+            extra_unlocks = { "cfh-ug-small-pump-1" },
           },
         },
         {
@@ -144,28 +146,15 @@ return {
         },
       },
 
-      valve = {
-        name = "cfh-ug-one-way-valve",
+      valves = compat_valves.build_valves(env, {
         tier_id = "u1",
-        source_valve = nil,
-        regular_pipe_name = "pipe",
-        default_flow_rate = 300 / 60,
-        max_health = 150,
-        volume = 200,
         plate_tint = { r = 0.66, g = 0.78, b = 0.78, a = 1 },
-        trim_tint  = { r = 0.96, g = 0.74, b = 0.20, a = 1 },
-        item_order = "cube-b[pipe]-d[cfh-valve]",
-        stack_size = 50,
-        recipe = {
-          energy_required = 1.5,
-          order = "cube-b[pipe]-d[cfh-valve]",
-          ingredients = {
-            { type = "item", name = "pipe-to-ground",        amount = 2 },
-            { type = "item", name = "cube-basic-matter-unit", amount = 2 },
-            { type = "item", name = "cube-basic-motor-unit",  amount = 1 },
-          },
-        },
-      },
+        regular_pipe_name = "pipe",
+        ug_pipe_item = "pipe-to-ground",
+        item_order_prefix = "cube-b[pipe]-d[cfh-valve]",
+        recipe_order_prefix = "cube-b[pipe]-d[cfh-valve]",
+        unlock_in_tech = "cube-cfh-fluid-handling-1",
+      }),
 
       pumps = {
         {
@@ -199,17 +188,23 @@ return {
     }
   end,
 
-  on_data_updates = function(_ctx)
+  on_data_updates = function(ctx)
     local add_mystery_recipe = rawget(_G, "add_mystery_recipe")
     if type(add_mystery_recipe) == "function" then
-      for _, name in ipairs({
+      local names = {
         "cfh-u1-gtu",
         "cfh-u1-utu",
         "cfh-u2-gtu",
         "cfh-u2-utu",
-        "cfh-ug-one-way-valve",
         "cfh-ug-small-pump-1",
-      }) do
+      }
+      local shared = ctx and ctx.shared
+      if shared and shared.VALVES then
+        for _, vcfg in ipairs(shared.VALVES) do
+          table.insert(names, vcfg.name)
+        end
+      end
+      for _, name in ipairs(names) do
         if data.raw.item[name] then
           add_mystery_recipe(1, name, "pipe")
         end

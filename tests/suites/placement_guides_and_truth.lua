@@ -73,8 +73,10 @@ table.insert(cases, {
       and proto_icon_spec_ok(shared.auto_name(t1_id, "gtu"))
       and proto_icon_spec_ok(shared.entity_name(t1_id, "gtu", 3))
       and proto_icon_spec_ok(shared.entity_name(t1_id, "utu", 3))
-      and ((not shared.HAS_UG_VALVE) or proto_icon_spec_ok(shared.VALVE_NAME))
       and proto_icon_spec_ok("cfh-ug-small-pump-1")
+    for _, vcfg in ipairs(shared.VALVES) do
+      proto_cat_ok = proto_cat_ok and proto_icon_spec_ok(vcfg.name)
+    end
 
     local ov_ent = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 1), position = { 1.5, 0.5 }, direction = D.south, force = "player" })
     core.sync_overlays(ov_ent)

@@ -100,8 +100,7 @@ for _, tier in ipairs(shared.TIERS) do
   end
 end
 
-local vcfg = shared.VALVE
-if vcfg then
+for _, vcfg in ipairs(shared.VALVES) do
   local v_tier = shared.TIER_MAP[vcfg.tier_id]
   local v_src_ptg = v_tier and data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][v_tier.source_pipe] or nil
   local v_ug_mask = extract_ug_collision_mask(v_src_ptg)

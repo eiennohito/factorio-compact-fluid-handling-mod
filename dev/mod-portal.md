@@ -1,42 +1,39 @@
 # Compact Fluid Handling
 
-Like **Advanced Fluid Handling**, but tired of hunting through your inventory for the right junction and rotating it into place?
+Keep underground pipes and their junctions below ground (where they belong). Built using only two basic items and an auto-connect system that minimizes the required number of clicks in most cases.
 
-**Carry two kinds of connector.** Pick a **Surface Connector** to hook up a machine or a surface pipe. Pick an **Underground Connector** everywhere else. Both fit on one tile, and both can turn a corner, split a line or join all four directions. Add a pump or valve when you need one.
+| Entity | Function |
+| --- | --- |
+| Underground Connector | Up to 4 underground ports (N/E/S/W), isolated from adjacent surface pipes |
+| Surface Connector | 1 surface port (machine, tank, or pipe) plus up to 4 underground ports |
+| Underground Small Pump | 1×1 powered inline underground pump (supports overflow, top-up, and one-way modes with Configurable Valves) |
+| Underground Valves | 1×1 underground one-way, overflow, and top-up valves; enabled when Valves (`valves`) or an overhaul with built-in valves (Bob's, Angel's, Pyanodons) is active, inheriting that mod's flow rates, thresholds, and settings |
 
-## From a corner to a T-junction
+## Placement and controls
 
-Place a Surface Connector at a chemical plant and press **R** to face its fluid port. Follow the yellow guide east and drop an Underground Connector where you want the pipe to turn. Place another connector to the north. The middle piece is now a corner.
+The goal is Factorio-native building flow: place connectors and branch lines without stopping to swap fittings or manually wire every tile.
 
-Extend the line east and that same corner can become a T-junction. You can keep the same item in your hand the whole time.
+Auto-connect handles most of the work. It follows the line you are actively building, checks nearby pipes, machine recipes, and ghosts for fluid compatibility so different fluids do not merge, and turns existing straight runs or corners into T-junctions or 4-way crosses when you branch off them. Yellow guides show where a connector can reach and align while you aim; auto-connect decides the actual fluid-compatible links on placement.
 
-Auto-connect favors the line you've just been building. It checks which fluids belong in nearby pipes, even looking at machine recipes and ghosts. If you're routing water past an oil line, it can skip the oil line and keep looking for water.
+| Action | Default controls |
+| --- | --- |
+| Toggle north, west, south, or east underground port | `Ctrl+W/A/S/D`, or `Ctrl+Arrow` |
+| Adjust next placement | Use direction keys while holding a connector (auto-connect resumes after placing) |
+| Rotate surface port or manual layout | `R` |
+| Copy / paste / save layout | `Shift+RMB` / `Shift+LMB`, blueprints, ghosts, undo, and upgrade planners |
 
-## Want a different connection?
+`R` rotates the current connector state while the `Ctrl+W/A/S/D` toggle keys always refer to map-absolute directions (`Ctrl+W` always toggles north, even if the connector is rotated east).
 
-Hold **Ctrl** and tap a movement key to open or close that side.
+## Costs, ranges, and settings
 
-- **W** goes north, **A** west, **S** south and **D** east. Arrow keys work too.
-- **R** still rotates the connector. The keys stay fixed to the map. Even if your surface port faces east, **Ctrl + W** toggles the underground connection to the north.
-- **Before placement**, adjust the preview while holding the connector. Once you place it, auto-connect resumes.
-- **After placement**, hover over a connector or ghost with an empty hand and use the same shortcuts. The other end updates too when possible.
+- Vanilla / Space Age: research technology after Fluid handling. Tier 1 reaches 13 tiles, Tier 2 reaches 25 tiles. Both ends must be in range; ordinary pipes-to-ground also connect.
+- Connector cost scales by open underground ports: 0–2 ports = 1 connector, 3 ports (T-junction) = 2 connectors, 4 ports (4-way cross) = 3 connectors. Removing connections refunds the difference.
+- Startup setting to isolate pipe tiers (prevents different pipe tiers from connecting to each other, while machines, tanks, pumps, and valves still connect across tiers).
 
-Blueprints remember your connections. You can also copy a layout with **Shift + right-click** and paste it with **Shift + left-click**.
+## Overhaul compatibility
 
-## Research, reach and cost
+Includes tailored tiers, recipes, ranges, and tech progression for Vanilla/Space Age, [Nullius](https://mods.factorio.com/mod/nullius), [Krastorio 2](https://mods.factorio.com/mod/Krastorio2) / [Krastorio 2 Spaced Out](https://mods.factorio.com/mod/Krastorio2-spaced-out), [Bob's](https://mods.factorio.com/mod/boblogistics)/[Angel's](https://mods.factorio.com/mod/angelspetrochem), [Pyanodons](https://mods.factorio.com/mod/pyindustry), [Space Exploration](https://mods.factorio.com/mod/space-exploration), and [Ultracube](https://mods.factorio.com/mod/Ultracube), plus [Valves](https://mods.factorio.com/mod/valves) (`valves` + [valves-lib](https://mods.factorio.com/mod/valves-lib)), [Configurable Valves](https://mods.factorio.com/mod/configurable-valves), and [Reskins](https://mods.factorio.com/mod/reskins-framework) integration. Check in-game tooltips for per-overhaul ranges and equipment (for example, Nullius adds 3 connector tiers and 2 underground pumps with Configurable Valves support, and no separate underground valves).
 
-In the base game and Space Age, research **Compact Fluid Handling 1** after Fluid handling. Tier 1 reaches **13 tiles** and tier 2 reaches **25**. Both ends must be in range. Ordinary pipes to ground work too.
+## Credits
 
-A straight run or corner costs **one connector**. A T-junction costs **two**, and a four-way junction costs **three**. Only open underground directions count. Closing extra ports refunds the difference.
-
-**Crossing two fluids?** Leave the spans crossing between endpoints. All open ports on a single junction share one fluid.
-
-## Control the flow
-
-The **Underground One-Way Valve** lets fluid pass only in the arrow direction. The **Underground Small Pump** moves fluid with electric power. Both fit on one tile and connect underground at both ends.
-
-Startup settings let you adjust valve throughput and keep different pipe tiers separate. With **Configurable Valves**, the pump also has overflow, top-up and one-way modes.
-
-## Playing with an overhaul?
-
-There are custom recipes and unlocks for Nullius, Krastorio 2, Bob's Logistics, Pyanodons, Space Exploration and Ultracube. Check the connector tooltip for your range. Equipment varies too. For example, Nullius gets three connector tiers and two pumps, with no separate underground valve.
+Inspired by [Advanced Fluid Handling](https://mods.factorio.com/mod/underground-pipe-pack), which pioneered compact underground pipe junctions in Factorio.

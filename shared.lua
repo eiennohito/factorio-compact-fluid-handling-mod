@@ -588,14 +588,21 @@ for _, p in ipairs(M.PUMPS) do
   M.PUMP_MAP[p.name] = p
 end
 
+---@type CFH.ValveConfig[]
+M.VALVES = pack_config.valves
+---@type table<string, CFH.ValveConfig>
+M.VALVE_MAP = {}
+for _, vcfg in ipairs(M.VALVES) do
+  M.VALVE_MAP[vcfg.name] = vcfg
+end
 ---@type CFH.ValveConfig?
-M.VALVE = pack_config.valve
+M.VALVE = M.VALVES[1]
 ---@type boolean
-M.HAS_UG_VALVE = (M.VALVE ~= nil)
+M.HAS_UG_VALVE = (#M.VALVES > 0)
 ---@type string
-M.VALVE_NAME = (M.VALVE and M.VALVE.name) or "cfh-ug-one-way-valve"
+M.VALVE_NAME = (M.VALVES[1] and M.VALVES[1].name) or "cfh-ug-one-way-valve"
 ---@type integer
-M.VALVE_DISTANCE = (M.VALVE and M.VALVE.distance) or 0
+M.VALVE_DISTANCE = (M.VALVES[1] and M.VALVES[1].distance) or 0
 
 ---@param base_name string
 ---@param in_cat? string
@@ -603,7 +610,7 @@ M.VALVE_DISTANCE = (M.VALVE and M.VALVE.distance) or 0
 ---@param is_cv? boolean
 ---@return string
 function M.flow_control_variant_name(base_name, in_cat, out_cat, is_cv)
-  local spec = M.PUMP_MAP[base_name] or (M.VALVE and M.VALVE.name == base_name and M.VALVE) or nil
+  local spec = M.PUMP_MAP[base_name] or M.VALVE_MAP[base_name] or nil
   local home_cat = M.flow_control_home_category(spec)
   if not (M.ISOLATE_PIPE_TIERS and M.flow_control_is_cross_tier(spec) and #M.CROSS_TIER_CATEGORIES > 1) then
     return is_cv and (base_name .. "-cv") or base_name
@@ -716,14 +723,15 @@ for _, p in ipairs(M.PUMPS) do
   }
 end
 
-if M.VALVE then
-  local cross_tier = M.flow_control_is_cross_tier(M.VALVE)
-  for _, v in ipairs(M.flow_control_variants(M.VALVE)) do
+for _, vcfg in ipairs(M.VALVES) do
+  local cross_tier = M.flow_control_is_cross_tier(vcfg)
+  for _, v in ipairs(M.flow_control_variants(vcfg)) do
     local v_entry = {
-      base_name = M.VALVE.name,
+      id = vcfg.id,
+      base_name = vcfg.name,
       kind = "valve",
-      distance = M.VALVE.distance,
-      tier = M.VALVE.tier_id,
+      distance = vcfg.distance,
+      tier = vcfg.tier_id,
       in_cat = v.in_cat,
       out_cat = v.out_cat,
       cross_tier = cross_tier,
@@ -732,14 +740,14 @@ if M.VALVE then
     }
     M.VALVE_NAMES[v.name] = v_entry
     M.FLOW_CONTROL_SPEC[v.name] = v_entry
-    M.FLOW_CONTROL_BASE[v.name] = M.VALVE.name
+    M.FLOW_CONTROL_BASE[v.name] = vcfg.name
   end
-  M.FLOW_CONTROL_ITEMS[M.VALVE.name] = {
-    auto = M.VALVE.name .. "-auto",
-    real = M.VALVE.name,
+  M.FLOW_CONTROL_ITEMS[vcfg.name] = {
+    auto = vcfg.name .. "-auto",
+    real = vcfg.name,
     kind = "valve",
-    distance = M.VALVE.distance,
-    tier = M.VALVE.tier_id,
+    distance = vcfg.distance,
+    tier = vcfg.tier_id,
     cross_tier = cross_tier,
   }
 end

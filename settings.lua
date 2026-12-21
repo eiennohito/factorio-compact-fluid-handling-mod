@@ -5,18 +5,6 @@ local active_pack, pack_config = compat.get_active()
 
 local mod_settings = {}
 
-if active_pack.features and active_pack.features.has_ug_valve then
-  table.insert(mod_settings, {
-    type = "int-setting",
-    name = "cfh-ug-valve-flow-rate",
-    setting_type = "startup",
-    default_value = 0,
-    minimum_value = 0,
-    maximum_value = 24000,
-    order = "a",
-  })
-end
-
 if not compat.is_native_pipe_tier_isolated(active_pack, pack_config) then
   table.insert(mod_settings, {
     type = "bool-setting",

@@ -138,8 +138,11 @@
 ---@field pit_pipe_tint? CFH.ColorRGBA
 
 ---@class CFH.ValveConfig
+---@field id string
 ---@field name string
 ---@field tier_id string
+---@field mode "one-way" | "overflow" | "top-up"
+---@field threshold? number
 ---@field source_valve? string
 ---@field regular_pipe_name? string
 ---@field distance? integer
@@ -156,7 +159,9 @@
 ---@field unlock_in_tech? string
 ---@field recipe? CFH.RecipeSpec
 ---@field localised_name? LocalisedString
+---@field desc_key? string
 ---@field se_allow_in_space? boolean
+---@field register_valves_lib? boolean
 ---@field reskin? table
 ---@field reskins? table
 
@@ -193,14 +198,14 @@
 ---@class CFH.RawPackConfig
 ---@field defaults? CFH.RawPackDefaults
 ---@field tiers CFH.TierConfig[]
----@field valve? CFH.ValveConfig
+---@field valves? CFH.ValveConfig[]
 ---@field pumps? CFH.PumpConfig[]
 
 ---@class CFH.PackConfig
 ---@field defaults CFH.PackDefaults
 ---@field tiers CFH.TierConfig[]
 ---@field tier_map table<string, CFH.TierConfig>
----@field valve? CFH.ValveConfig
+---@field valves CFH.ValveConfig[]
 ---@field pumps CFH.PumpConfig[]
 
 ---@class CFH.HookContext
@@ -353,6 +358,7 @@
 ---@field dir defines.direction
 ---@field pos? MapPosition
 ---@field pump_state? CFH.PumpStateSnapshot
+---@field valve_threshold_override? number
 
 ---@class CFH.ScanOpposingResult
 ---@field entity LuaEntity

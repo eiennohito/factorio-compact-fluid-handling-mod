@@ -1,5 +1,7 @@
 -- Vanilla compatibility pack descriptor (fallback baseline).
 
+local compat_valves = require("compat.valves")
+
 ---@type CFH.CompatPack
 return {
   id = "vanilla",
@@ -15,7 +17,7 @@ return {
     native_pipe_tier_isolation = false,
   },
 
-  build = function(_env)
+  build = function(env)
     return {
       defaults = {
         pipe_subgroup = "energy-pipe-distribution",
@@ -81,7 +83,7 @@ return {
                 { "logistic-science-pack",   1 },
               },
             },
-            extra_unlocks = { "cfh-ug-one-way-valve", "cfh-ug-small-pump-1" },
+            extra_unlocks = { "cfh-ug-small-pump-1" },
           },
           reskin = {
             default_tier = 1,
@@ -149,26 +151,14 @@ return {
         },
       },
 
-      valve = {
-        name = "cfh-ug-one-way-valve",
+      valves = compat_valves.build_valves(env, {
         tier_id = "t1",
-        source_valve = nil,
-        regular_pipe_name = "pipe",
-        default_flow_rate = 300 / 60,
-        max_health = 150,
-        volume = 200,
         plate_tint = { r = 0.74, g = 0.75, b = 0.69, a = 1 },
-        trim_tint  = { r = 0.96, g = 0.74, b = 0.20, a = 1 },
-        item_order = "b[pipe]-d[cfh-valve]",
-        stack_size = 50,
-        recipe = {
-          energy_required = 1.5,
-          ingredients = {
-            { type = "item", name = "pipe-to-ground",  amount = 2 },
-            { type = "item", name = "iron-gear-wheel", amount = 1 },
-          },
-        },
-      },
+        regular_pipe_name = "pipe",
+        ug_pipe_item = "pipe-to-ground",
+        item_order_prefix = "b[pipe]-d[cfh-valve]",
+        unlock_in_tech = "cfh-fluid-handling-1",
+      }),
 
       pumps = {
         {
