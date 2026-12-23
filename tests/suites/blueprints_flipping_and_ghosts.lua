@@ -39,7 +39,7 @@ table.insert(cases, {
     local t1 = ctx.t1
     local t1_id = ctx.t1_id
 
-    local e1 = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 6), position = { 0.5, 0.5 }, direction = D.east, force = "player" })
+    local e1 = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 6, D.east), position = { 0.5, 0.5 }, direction = D.east, force = "player" })
     local e2 = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 3), position = { 2.5, 0.5 }, direction = D.south, force = "player" })
     local inv = game.create_inventory(2)
     inv[1].set_stack("blueprint")
@@ -57,7 +57,7 @@ table.insert(cases, {
     local ok = bp_peer.valid and e1.valid and e2.valid and (#built == 2)
       and built[1].valid and built[1].type == "entity-ghost"
       and built[2].valid and built[2].type == "entity-ghost"
-      and (built[1].ghost_name == shared.entity_name(t1_id, "gtu", 6) or built[2].ghost_name == shared.entity_name(t1_id, "gtu", 6))
+      and (built[1].ghost_name == shared.entity_name(t1_id, "gtu", 6, D.east) or built[2].ghost_name == shared.entity_name(t1_id, "gtu", 6, D.east))
     return ok, string.format("bp_built=%d", #built)
   end,
 })
@@ -130,7 +130,7 @@ table.insert(cases, {
     local f_eh, ok_eh = core.flip_entity_in_place(g_eh, true)
     local eh_ok = ok_eh and f_eh and f_eh.valid
       and (f_eh.type == "pipe-to-ground")
-      and (f_eh.name == shared.entity_name(t1_id, "gtu", 9))
+      and (f_eh.name == shared.entity_name(t1_id, "gtu", 9, D.west))
       and (f_eh.direction == D.west)
       and (core.get_connector_world_mask(f_eh) == 12)
 
@@ -138,7 +138,7 @@ table.insert(cases, {
     local f_ev, ok_ev = core.flip_entity_in_place(g_ev, false)
     local ev_ok = ok_ev and f_ev and f_ev.valid
       and (f_ev.type == "pipe-to-ground")
-      and (f_ev.name == shared.entity_name(t1_id, "gtu", 9))
+      and (f_ev.name == shared.entity_name(t1_id, "gtu", 9, D.east))
       and (f_ev.direction == D.east)
       and (core.get_connector_world_mask(f_ev) == 3)
 
@@ -205,10 +205,32 @@ table.insert(cases, {
     local norm_real = core.normalize_connector(bp_real)
     local norm_real_ok = norm_real and norm_real.valid
       and (norm_real.type == "pipe-to-ground")
-      and (norm_real.name == shared.entity_name(t1_id, "gtu", 13))
+      and (norm_real.name == shared.entity_name(t1_id, "gtu", 13, D.south))
       and (norm_real.direction == D.south)
       and (not norm_real.mirroring)
       and (core.get_connector_world_mask(norm_real) == 7)
+
+    local rot_n = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 3), position = { 45.5, 0.5 }, direction = D.north, force = "player" })
+    rot_n.add_fluid(1, { name = ctx.FLUID_A, amount = 50 })
+    rot_n.direction = D.east
+    local rot_d = core.normalize_connector(rot_n)
+    local rot_df = rot_d and rot_d.valid and rot_d.get_fluid(1) or nil
+    local rot_norm_ok = rot_d and rot_d.valid
+      and (rot_d.name == shared.entity_name(t1_id, "gtu", 3, D.east))
+      and (rot_d.direction == D.east)
+      and (core.get_connector_world_mask(rot_d) == 6)
+      and (rot_df ~= nil and rot_df.name == ctx.FLUID_A and rot_df.amount >= 49)
+    if rot_d and rot_d.valid then
+      rot_d.direction = D.north
+      local rot_back = core.normalize_connector(rot_d)
+      rot_norm_ok = rot_norm_ok and rot_back and rot_back.valid
+        and (rot_back.name == shared.entity_name(t1_id, "gtu", 3, D.north))
+        and (rot_back.direction == D.north)
+        and (core.get_connector_world_mask(rot_back) == 3)
+    else
+      rot_norm_ok = false
+    end
+    norm_real_ok = norm_real_ok and rot_norm_ok
 
     local gtu_item = shared.user_item_name(t1_id, "gtu")
     player.get_main_inventory().insert({ name = gtu_item, count = 10 })
@@ -289,7 +311,7 @@ table.insert(cases, {
     inv.insert({ name = gtu_item, count = 1 })
     local rb_gh = ctx.sim_build(gtu_item, { 0.5, 0.5 }, D.north)
     local rb_ok = rb_gh and rb_gh.valid and core.is_ghost(rb_gh)
-      and (rb_gh.ghost_name == shared.entity_name(t1_id, "gtu", 7))
+      and (rb_gh.ghost_name == shared.entity_name(t1_id, "gtu", 7, D.east))
       and (rb_gh.direction == D.east)
       and (inv.get_item_count(gtu_item) == 1)
 
@@ -297,7 +319,7 @@ table.insert(cases, {
     local rev_ent = ctx.sim_build(gtu_item, { 0.5, 0.5 }, D.north)
     local dist_s_after = core.find_connector_at(surface, { 0.5, 3.5 })
     local rev_ok = rev_ent and rev_ent.valid and (not core.is_ghost(rev_ent))
-      and (rev_ent.name == shared.entity_name(t1_id, "gtu", 7))
+      and (rev_ent.name == shared.entity_name(t1_id, "gtu", 7, D.east))
       and (rev_ent.direction == D.east)
       and (core.get_connector_world_mask(rev_ent) == 14)
       and (inv.get_item_count(gtu_item) == 1)

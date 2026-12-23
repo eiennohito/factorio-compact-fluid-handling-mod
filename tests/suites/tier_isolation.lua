@@ -51,6 +51,13 @@ table.insert(cases, {
         and (ctx.count_connected_underground(built_t2) == 0)
         and (blk_t1.get_fluid_segment_id(1) ~= built_t2.get_fluid_segment_id(1))
 
+      local ug_iso_t2 = surface.create_entity({ name = shared.entity_name(t2_id, "gtu", 0), position = { 12.5, 10.5 }, direction = D.north, force = "player" })
+      local ug_iso_t1_pipe = surface.create_entity({ name = ctx.t1.source_pipe, position = { 15.5, 10.5 }, direction = D.east, force = "player" })
+      local ug_pipe_ch = core.autoconnect_underground_pipe(ug_iso_t1_pipe, player, nil, nil)
+      local ug_iso_t2_after = core.find_connector_at(surface, { 12.5, 10.5 })
+      auto_iso = auto_iso and (not ug_pipe_ch) and ug_iso_t2 and ug_iso_t2_after and ug_iso_t2_after.valid
+        and (core.get_connector_world_mask(ug_iso_t2_after) == 0)
+
       -- (b) Different-tier pipes/GTUs do not connect aboveground
       local rp1 = surface.create_entity({ name = reg_pipe, position = { 25.5, -0.5 }, force = "player" })
       local ag_t2 = surface.create_entity({ name = shared.entity_name(t2_id, "gtu", 0), position = { 25.5, 0.5 }, direction = D.north, force = "player" })

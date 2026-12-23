@@ -65,7 +65,9 @@ for _, tier in ipairs(shared.TIERS) do
     for _, kind in ipairs({ "gtu", "utu" }) do
       local names = { shared.auto_name(tier.id, kind) }
       for mask = 0, 15 do
-        table.insert(names, shared.entity_name(tier.id, kind, mask))
+        for _, ename in ipairs(shared.all_real_entity_names(tier.id, kind, mask)) do
+          table.insert(names, ename)
+        end
         table.insert(names, shared.preview_name(tier.id, kind, mask))
         if kind == "gtu" and shared.is_chiral_gtu_mask(mask) then
           table.insert(names, shared.bp_entity_name(tier.id, mask))

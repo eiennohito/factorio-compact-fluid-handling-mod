@@ -155,7 +155,12 @@ local function ensure_proto_cache()
                 if pc.connection_type == "underground" and not is_guide_category(pc.connection_category) then
                   has_ug_port = true
                   local cats = extract_non_guide_categories(pc.connection_category)
-                  local port_entry = { dir = pc.direction, dist = pc.max_underground_distance or 0, cat = cats[1] or "default" }
+                  local port_entry = {
+                    dir = pc.direction,
+                    dist = pc.max_underground_distance or 0,
+                    cat = cats[1] or "default",
+                    cats = (#cats > 1) and cats or nil,
+                  }
                   local all_list = PROTO_UG_PORTS_ALL[name]
                   if not all_list then
                     all_list = {}
@@ -1875,7 +1880,9 @@ function M.sync_all_overlays()
   for _, t in ipairs(shared.TIERS) do
     for _, k in ipairs({ "gtu", "utu" }) do
       for m = 0, 15 do
-        table.insert(target_names, shared.entity_name(t.id, k, m))
+        for _, rname in ipairs(shared.all_real_entity_names(t.id, k, m)) do
+          table.insert(target_names, rname)
+        end
       end
     end
   end
@@ -2179,7 +2186,7 @@ function M.replace_connector(entity, tier_id, kind, target_world_mask, desired_s
     local_mask = canon.local_mask
   end
 
-  local final_name = shared.entity_name(tier_id, kind, local_mask)
+  local final_name = shared.entity_name(tier_id, kind, local_mask, use_dir)
   local qual = override_quality or entity.quality
   local same_qual = (not override_quality) or (inv.normalize_quality(override_quality) == inv.normalize_quality(entity.quality))
 
@@ -2233,11 +2240,15 @@ function M.replace_connector(entity, tier_id, kind, target_world_mask, desired_s
   local old_mirror = entity.mirroring
   local old_qual = entity.quality
 
-  -- Only bridge through utu-auto when replacing a real (non-auto, non-preview) connector,
-  -- because *-auto and *-preview already have 0 "default" underground connections.
+  -- Only bridge through utu-auto when replacing a real (non-auto, non-preview) connector
+  -- whose ports/direction actually changed, so stale links detach cleanly while pure GTU `-d`
+  -- icon-offset swaps preserve fluids via direct fast_replace.
+  local same_ports = current_info and (not current_info.is_auto) and (not current_info.is_preview) and (not current_info.is_bp)
+    and (not entity.mirroring) and (current_info.tier == tier_id) and (current_info.kind == kind)
+    and (entity.direction == use_dir) and (current_info.mask == local_mask)
   local bridge = nil
   local bridge_name = shared.auto_name(tier_id, "utu")
-  local needs_bridge = not (current_info and (current_info.is_auto or current_info.is_preview)) and (entity.name ~= bridge_name)
+  local needs_bridge = not (current_info and (current_info.is_auto or current_info.is_preview)) and (not same_ports) and (entity.name ~= bridge_name)
   if needs_bridge then
     bridge = surface.create_entity({
       name = bridge_name,
@@ -2343,7 +2354,7 @@ function M.queue_connector_upgrade(entity, tier_id, kind, target_world_mask, pla
   end
 
   local target_local_mask = shared.world_to_local(target_world_mask, entity.direction)
-  local target_name = shared.entity_name(tier_id, kind, target_local_mask)
+  local target_name = shared.entity_name(tier_id, kind, target_local_mask, entity.direction)
   M.cancel_connector_upgrade(entity, real_player)
   local ok = entity.order_upgrade({
     force = entity.force,
@@ -2647,6 +2658,275 @@ local function compute_peer_opened_mask(pe, _pinfo, open_bit)
   return shared.set_bit(pw_old, open_bit)
 end
 
+---@param player LuaPlayer?
+---@return boolean
+function M.is_ug_pipe_autoconnect_enabled(player)
+  if player and player.valid then
+    local ms = player.mod_settings and player.mod_settings["cfh-autoconnect-underground-pipes"]
+    if ms ~= nil then
+      return ms.value == true
+    end
+  end
+  local pd = settings.player_default and settings.player_default["cfh-autoconnect-underground-pipes"]
+  return pd == nil or pd.value == true
+end
+
+---@param entity LuaEntity
+---@param fallback_cat? string
+---@param fluid_cache? CFH.FluidCache
+---@return string?
+local function get_ug_pipe_surface_fluid(entity, fallback_cat, fluid_cache)
+  local is_gh = M.is_ghost(entity)
+  local proto = is_gh and entity.ghost_prototype or entity.prototype
+  local surface = entity.surface
+  local pos = entity.position
+  if proto and proto.fluidbox_prototypes and surface and surface.valid then
+    local steps = shared.dir_to_quarter_steps(entity.direction)
+    local is_mirrored = (entity.mirroring == true)
+    for _, fbp in ipairs(proto.fluidbox_prototypes) do
+      local pcs = fbp.pipe_connections
+      if pcs then
+        for _, pc in ipairs(pcs) do
+          if pc.connection_type == nil or pc.connection_type == "normal" then
+            local local_dir = is_mirrored and shared.flip_dir_h(pc.direction) or pc.direction
+            local world_dir = (local_dir + steps * 4) % 16
+            local cats = extract_non_guide_categories(pc.connection_category)
+            if #cats == 0 then
+              cats = { fallback_cat or "default" }
+            end
+            for _, cat in ipairs(cats) do
+              local fn = M.get_adjacent_surface_fluid(surface, pos, world_dir, cat)
+              if fn then
+                return fn
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  if not is_gh then
+    return M.get_entity_fluid_id(entity, false, fluid_cache)
+  end
+  return nil
+end
+
+---@param entity LuaEntity?
+---@param player LuaPlayer?
+---@param recent_set? table<string, integer>
+---@param preferred_fluid? string
+---@return boolean, string?, boolean
+function M.autoconnect_underground_pipe(entity, player, recent_set, preferred_fluid)
+  if not (entity and entity.valid) then return false, nil, false end
+  if not M.is_ug_pipe_autoconnect_enabled(player) then return false, nil, false end
+  local is_gh = M.is_ghost(entity)
+  local etype = is_gh and entity.ghost_type or entity.type
+  if etype ~= "pipe-to-ground" then return false, nil, false end
+  local ename = M.effective_name(entity)
+  if (not ename) or shared.parse_entity_name(ename) ~= nil or shared.is_transient_entity(ename) then
+    return false, nil, false
+  end
+  local surface = entity.surface
+  if not (surface and surface.valid) then return false, nil, false end
+  ensure_proto_cache()
+  local ports = PROTO_UG_PORTS_ALL[ename]
+  if not (ports and #ports > 0) then return false, nil, false end
+
+  local pos = entity.position
+  local steps = shared.dir_to_quarter_steps(entity.direction)
+  local is_mirrored = (entity.mirroring == true)
+  local conn_mask = (not is_gh) and M.get_connected_underground_mask(entity) or 0
+  local fluid_cache = { by_uid = {}, by_seg = {} }
+  local source_fluid = get_ug_pipe_surface_fluid(entity, ports[1].cat, fluid_cache)
+
+  local seen_dirs = {}
+  local cands = {}
+  for i = 1, #ports do
+    local pc = ports[i]
+    local local_dir = is_mirrored and shared.flip_dir_h(pc.dir) or pc.dir
+    local world_dir = (local_dir + steps * 4) % 16
+    if not seen_dirs[world_dir] then
+      seen_dirs[world_dir] = true
+      local dir_bit = shared.dir_to_bit(world_dir)
+      if not ((not is_gh) and shared.has_bit(conn_mask, dir_bit)) then
+        local reach = pc.dist
+        local cats = pc.cats or { pc.cat or "default" }
+        local already_has_open = false
+        for ci = 1, #cats do
+          local cat = cats[ci]
+          local hit = M.scan_opposing_pipe(surface, pos, world_dir, reach, true, cat, true, false, fluid_cache)
+          if hit and hit.in_range and hit.has_port and (not hit.needs_adapt)
+            and (not M.check_fluid_conflict(source_fluid, hit.fluid_id)) then
+            already_has_open = true
+            break
+          end
+        end
+        if not already_has_open then
+          local best_target = nil
+          for ci = 1, #cats do
+            local t = M.scan_autoconnect_target(surface, pos, world_dir, reach, source_fluid, cats[ci], recent_set, preferred_fluid, fluid_cache)
+            if t then
+              if (not best_target)
+                or M.is_higher_priority_score(t.pref_score or 1, t.recent_rank or 0, best_target.pref_score or 1, best_target.recent_rank or 0)
+                or ((t.pref_score or 1) == (best_target.pref_score or 1) and (t.recent_rank or 0) == (best_target.recent_rank or 0) and (t.distance or math.huge) < (best_target.distance or math.huge)) then
+                best_target = t
+              end
+            end
+          end
+          if best_target
+            and best_target.is_cfh
+            and best_target.need_open_peer
+            and best_target.entity
+            and best_target.entity.valid
+            and best_target.cfh_info
+            and (not best_target.cfh_info.is_auto)
+            and (not best_target.cfh_info.is_bp)
+            and best_target.peer_bit
+            and best_target.entity.force == entity.force then
+            cands[#cands + 1] = {
+              dir = world_dir,
+              bit = dir_bit,
+              target = best_target,
+              order_idx = shared.DIR_ORDER_INDEX[world_dir] or 9,
+            }
+          end
+        end
+      end
+    end
+  end
+
+  if #cands == 0 then
+    return false, source_fluid, false
+  end
+
+  table.sort(cands, cand_priority_less)
+
+  local skip_top_ambiguous = false
+  local top_pref, top_rank = nil, nil
+  if (not source_fluid) and #cands >= 2 then
+    local first_f = nil
+    for _, c in ipairs(cands) do
+      local t = c.target
+      if t and t.fluid_id then
+        local cp = t.pref_score or 1
+        local cr = t.recent_rank or 0
+        if not top_pref then
+          top_pref = cp
+          top_rank = cr
+          first_f = c
+        elseif cp == top_pref and cr == top_rank and first_f and first_f.target then
+          if M.check_fluid_conflict(first_f.target.fluid_id, t.fluid_id)
+            and c.dir ~= shared.opposite_dir(first_f.dir) then
+            skip_top_ambiguous = true
+            break
+          end
+        else
+          break
+        end
+      end
+    end
+  end
+
+  local locked_fluid = source_fluid
+  local accepted = {}
+  for _, c in ipairs(cands) do
+    local t = c.target
+    local is_ambiguous_cand = skip_top_ambiguous
+      and t.fluid_id ~= nil
+      and (t.pref_score or 1) == top_pref
+      and (t.recent_rank or 0) == top_rank
+    if not is_ambiguous_cand then
+      if (not skip_top_ambiguous) or (t.fluid_id == nil) then
+        if not M.check_fluid_conflict(locked_fluid, t.fluid_id) then
+          if (not locked_fluid) and t.fluid_id then
+            locked_fluid = t.fluid_id
+          end
+          accepted[#accepted + 1] = c
+        end
+      end
+    end
+  end
+
+  if #accepted == 0 then
+    return false, locked_fluid, false
+  end
+
+  local changed = false
+  local fluid_propagated = false
+  local avail_cache = {}
+  local free_build = M.player_has_free_build(player)
+  local deltas = {}
+
+  local function get_avail(item, qual)
+    local k = inv.make_item_key(item, qual)
+    if avail_cache[k] == nil then
+      avail_cache[k] = M.count_player_item(player, item, qual)
+    end
+    return avail_cache[k], k
+  end
+
+  for _, c in ipairs(accepted) do
+    local pe = c.target.entity
+    local pinfo = c.target.cfh_info
+    local pbit = c.target.peer_bit
+    if pe and pe.valid and pinfo and pbit then
+      local pw_new = compute_peer_opened_mask(pe, pinfo, pbit)
+      local p_sdir = (pinfo.kind == "gtu") and pe.direction or nil
+      local peer_ok = false
+      if is_gh then
+        if M.is_ghost(pe) then
+          local new_peer = M.replace_connector(pe, pinfo.tier, pinfo.kind, pw_new, p_sdir)
+          peer_ok = (new_peer ~= nil and new_peer.valid)
+        else
+          local _, q_ok = M.queue_connector_upgrade(pe, pinfo.tier, pinfo.kind, pw_new, player)
+          peer_ok = (q_ok == true)
+        end
+      elseif M.is_ghost(pe) then
+        local new_peer = M.replace_connector(pe, pinfo.tier, pinfo.kind, pw_new, p_sdir)
+        peer_ok = (new_peer ~= nil and new_peer.valid)
+      elseif M.needs_robot_job(player, pe) then
+        local _, q_ok = M.queue_connector_upgrade(pe, pinfo.tier, pinfo.kind, pw_new, player)
+        peer_ok = (q_ok == true)
+      else
+        local peer_item = shared.user_item_name(pinfo.tier, pinfo.kind)
+        local peer_qual = inv.entity_quality(pe)
+        local pw_old = M.get_connector_world_mask(pe)
+        local peer_extra = shared.item_cost(pinfo.kind, pw_new) - shared.item_cost(pinfo.kind, pw_old)
+        local can_peer = true
+        local pk = nil
+        if peer_extra > 0 and not free_build then
+          local avail_p
+          avail_p, pk = get_avail(peer_item, peer_qual)
+          can_peer = (avail_p >= peer_extra)
+        end
+        if can_peer then
+          M.cancel_connector_upgrade(pe, player)
+          local new_peer = M.replace_connector(pe, pinfo.tier, pinfo.kind, pw_new, p_sdir)
+          peer_ok = (new_peer ~= nil and new_peer.valid)
+          if peer_ok and peer_extra > 0 then
+            if pk then
+              avail_cache[pk] = avail_cache[pk] - peer_extra
+            end
+            M.add_delta(deltas, peer_item, -peer_extra, peer_qual)
+          end
+        end
+      end
+      if peer_ok then
+        changed = true
+        if locked_fluid ~= nil and c.target.fluid_id == nil then
+          fluid_propagated = true
+        end
+      end
+    end
+  end
+
+  if next(deltas) ~= nil then
+    M.apply_cost_deltas(player, deltas)
+  end
+
+  return changed, locked_fluid, fluid_propagated
+end
+
 ---@param entity LuaEntity?
 ---@param player? LuaPlayer
 ---@param cursor_info? CFH.CursorInfo
@@ -2702,7 +2982,7 @@ function M.apply_on_built(entity, player, cursor_info, replaced, recent_set, pre
           entity.destroy()
           local restored_gh = surface.create_entity({
             name = "entity-ghost",
-            inner_name = shared.entity_name(replaced.tier, replaced.kind, replaced.old_local_mask),
+            inner_name = shared.entity_name(replaced.tier, replaced.kind, replaced.old_local_mask, replaced.dir),
             position = pos,
             direction = replaced.dir,
             force = g_force,
@@ -3044,10 +3324,33 @@ function M.normalize_connector(entity)
   if not (entity and entity.valid) then return entity end
   local info = shared.parse_entity_name(M.effective_name(entity))
   if not info or info.is_preview or info.is_auto then return entity end
-  if (not entity.mirroring) and (not info.is_bp) then return entity end
+  if (not entity.mirroring) and (not info.is_bp) and (not shared.needs_gtu_icon_normalization(info, entity.direction)) then
+    return entity
+  end
   local wmask = M.get_connector_world_mask(entity)
   local sdir = (info.kind == "gtu") and entity.direction or nil
-  return M.replace_connector(entity, info.tier, info.kind, wmask, sdir)
+  local up_target_name = nil
+  local up_quality = nil
+  if (not M.is_ghost(entity)) and entity.to_be_upgraded and entity.to_be_upgraded() then
+    local up_proto = entity.get_upgrade_target()
+    if up_proto then
+      up_target_name = up_proto.name
+      up_quality = entity.quality
+      local up_info = shared.parse_entity_name(up_target_name)
+      if up_info and up_info.kind == "gtu" and not up_info.is_auto and not up_info.is_preview and not up_info.is_bp then
+        up_target_name = shared.entity_name(up_info.tier, up_info.kind, up_info.mask, sdir)
+      end
+    end
+  end
+  local new_e = M.replace_connector(entity, info.tier, info.kind, wmask, sdir)
+  if up_target_name and new_e and new_e.valid and new_e.type ~= "entity-ghost" then
+    new_e.order_upgrade({
+      force = new_e.force,
+      target = { name = up_target_name, quality = up_quality },
+    })
+    M.sync_overlays(new_e)
+  end
+  return new_e
 end
 
 M.normalize_mirrored = M.normalize_connector
@@ -4162,7 +4465,8 @@ function M.cleanup_orphaned_auto_entities()
       for _, e in ipairs(surf.find_entities_filtered({ type = { "pipe-to-ground", "furnace", "entity-ghost" } })) do
         if e.valid then
           local info = shared.parse_entity_name(M.effective_name(e))
-          if info and not info.is_auto and not info.is_preview and (e.mirroring or info.is_bp) then
+          if info and not info.is_auto and not info.is_preview
+            and (e.mirroring or info.is_bp or shared.needs_gtu_icon_normalization(info, e.direction)) then
             M.normalize_connector(e)
           end
         end

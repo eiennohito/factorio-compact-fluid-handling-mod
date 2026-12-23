@@ -34,6 +34,23 @@ Manual edits have a separate rule. Fluid compatibility gates automatic changes t
 - **Remote construction.** Distinguish a ghost's planned mask from a real entity's current mask. Ghost edits can change the plan immediately. For a real peer outside player reach, inspect `queue_connector_upgrade`. A free change can take effect immediately while a cost change needs a robot job.
 - **Replacement.** `replace_connector` uses a temporary `utu-auto` pipe when replacing an established real connector. This detaches stale underground links. Check health ratio, restored ports and overlay cleanup on failure.
 
+## Graphics and Alt-mode icon alignment
+
+Graphics follow a strict one-way hierarchy:
+
+```text
+pipe-to-ground bottom flange -> plate position -> chevrons -> Alt-mode fluid icon
+```
+
+1. **Plate position (`shared.GTU_PLATE_SHIFT`).** The vanilla/modded `pipe-to-ground` bottom flange defines where the GTU ground plate sits (`N: -4.0 / 64`, `E/W: +3.5 / 64`, `S: +2.5 / 64`). UTU, underground pumps, and underground valves inherit the unshifted base plate centered at `(64.0, 74.5)` (`+10.5 / 64` from tile center).
+2. **Chevrons.** Directional chevrons and `higher-object-above` overlays (`core.sync_overlays`) are anchored to each plate's rim (`GTU_PLATE_SHIFT` for GTU, `{ 0, 0 }` for UTU, pumps, and valves).
+3. **Alt-mode fluid icons (`icon_draw_specification`).** Icons sit centered inside the chevrons at `scale = 0.28`. Because Factorio's `icon_draw_specification.shift` is static per prototype and cannot vary by `entity.direction`, **do not move `GTU_PLATE_SHIFT` to chase icon alignment**. Instead, GTUs use two prototype variants with matched `icon_draw_specification` shifts:
+   - `cfh-<tier>-gtu-m<M>` (North): `{ scale = 0.28, shift = { 0, 6.5 / 64 } }`
+   - `cfh-<tier>-gtu-m<M>-d` (East / South / West): `{ scale = 0.28, shift = { 0, 13.5 / 64 } }`
+   - `UTU` / `Pump` / `Valve`: `{ scale = 0.28, shift = { 0, 10.5 / 64 } }`
+
+`core.normalize_connector` keeps each GTU entity on the variant matching its `entity.direction` on build, rotate, flip, and save migration (`cleanup_orphaned_auto_entities`). When only the GTU `-d` variant changes (`same_ports` in `core.replace_connector`), the `utu-auto` bridge is skipped so direct `fast_replace` preserves fluids inside the pipe.
+
 ## Compatibility packs
 
 [compat/init.lua](../../../compat/init.lua) chooses the highest-priority matching descriptor in the [static registry](../../../compat/registry.lua). Register new descriptors there and keep detection usable during settings, data and control. For combined installs, inspect the winning descriptor first. Space Exploration handles its own Krastorio 2 branch.

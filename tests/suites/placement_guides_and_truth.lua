@@ -56,7 +56,14 @@ table.insert(cases, {
       local p = prototypes.entity[proto_name]
       if not p or not p.icon_draw_specification then return false end
       local spec = p.icon_draw_specification
-      return spec.scale and math.abs(spec.scale - 0.36) < 0.01
+      local sy = spec.shift and (spec.shift.y or spec.shift[2]) or 0
+      local info = shared.parse_entity_name(proto_name)
+      local exp_sy = 10.5 / 64
+      if info and info.kind == "gtu" then
+        exp_sy = info.is_down_shift and (13.5 / 64) or (6.5 / 64)
+      end
+      return spec.scale ~= nil and math.abs(spec.scale - 0.28) < 0.01
+        and math.abs(sy - exp_sy) < 0.005
     end
 
     local ray_1_name = shared.guide_ray_name(t1_id, 1)
@@ -72,6 +79,7 @@ table.insert(cases, {
       and proto_hide_info_ok(shared.entity_name(t1_id, "utu", 3), false)
       and proto_icon_spec_ok(shared.auto_name(t1_id, "gtu"))
       and proto_icon_spec_ok(shared.entity_name(t1_id, "gtu", 3))
+      and proto_icon_spec_ok(shared.entity_name(t1_id, "gtu", 3, D.south))
       and proto_icon_spec_ok(shared.entity_name(t1_id, "utu", 3))
       and proto_icon_spec_ok("cfh-ug-small-pump-1")
     for _, vcfg in ipairs(shared.VALVES) do

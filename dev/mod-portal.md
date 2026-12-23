@@ -7,7 +7,7 @@ Keep underground pipes and their junctions below ground (where they belong). Bui
 | Underground Connector | Up to 4 underground ports (N/E/S/W) |
 | Surface Connector | 1 surface port (machine, tank, or pipe) plus up to 4 underground ports |
 | Underground Small Pump | 1×1 powered inline underground pump (supports overflow, top-up, and one-way modes with Configurable Valves) |
-| Underground Valves | 1×1 underground one-way, overflow, and top-up valves; enabled when Valves (`valves`) or an overhaul with built-in valves (Bob's, Angel's, Pyanodons) is active, inheriting that mod's flow rates, thresholds, and settings |
+| Underground Valves | 1×1 underground one-way, overflow, and top-up valves; enabled when valves are active (either builtin in overhaul or popular mods), inheriting that mod's flow rates, thresholds, and settings |
 
 ![Vanilla connectors, pump, valves, and parallel underground junctions](https://raw.githubusercontent.com/eiennohito/factorio-compact-fluid-handling-mod/main/dev/media/vanilla-all-items.png)
 
@@ -35,6 +35,7 @@ Auto-connect handles most of the work. It follows the line you are actively buil
 - Vanilla / Space Age: research technology after Fluid handling. Tier 1 reaches 13 tiles, Tier 2 reaches 25 tiles. Both ends must be in range; ordinary pipes-to-ground also connect.
 - Connector cost scales by open underground ports: 0–2 ports = 1 connector, 3 ports (T-junction) = 2 connectors, 4 ports (4-way cross) = 3 connectors. Removing connections refunds the difference.
 - Startup setting to isolate pipe tiers for underground pipe weaving (different tiers will not connect to each other, even underground, while machines, tanks, pumps, and valves still connect across tiers).
+- Per-player setting to auto-connect when placing underground pipes facing an existing connector (enabled by default).
 
 ## Overhaul compatibility
 

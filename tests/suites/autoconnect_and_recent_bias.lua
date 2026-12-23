@@ -294,6 +294,180 @@ table.insert(cases, {
   end,
 })
 
+table.insert(cases, {
+  name = "underground_pipe_autoconnect_and_setting",
+  description = "Placing a pipe-to-ground auto-opens facing compatible CFH connectors, honors setting/cost/fluid/ghosts/remote/range",
+  run = function(ctx)
+    local surface = ctx.surface
+    local player = ctx.player
+    local t1 = ctx.t1
+    local t1_id = ctx.t1_id
+    local reg_pipe = ctx.reg_pipe
+    local ug_pipe = t1.source_pipe
+    local FLUID_A = ctx.FLUID_A
+    local FLUID_B = ctx.FLUID_B
+
+    local gtu_item = shared.user_item_name(t1_id, "gtu")
+    local utu_item = shared.user_item_name(t1_id, "utu")
+    local inv = player.get_main_inventory()
+
+    -- 1. Setting default is true
+    local dflt = settings.player_default and settings.player_default["cfh-autoconnect-underground-pipes"]
+    local default_ok = (dflt ~= nil and dflt.value == true)
+
+    -- 2. Real pipe-to-ground facing closed m0 GTU and UTU opens ports at 0 item cost
+    inv.clear()
+    local c_gtu0 = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 0), position = { 0.5, 0.5 }, direction = D.north, force = "player" })
+    local p_gtu = surface.create_entity({ name = ug_pipe, position = { 0.5, 4.5 }, direction = D.south, force = "player" })
+    local ch_gtu = core.autoconnect_underground_pipe(p_gtu, player, nil, nil)
+    local c_gtu_after = core.find_connector_at(surface, { 0.5, 0.5 })
+    local m0_gtu_ok = ch_gtu and c_gtu0 and c_gtu_after and c_gtu_after.valid
+      and (core.get_connector_world_mask(c_gtu_after) == 4)
+      and (ctx.fluid_seg(p_gtu) ~= nil) and (ctx.fluid_seg(p_gtu) == ctx.fluid_seg(c_gtu_after))
+      and (inv.get_item_count(gtu_item) == 0)
+
+    local c_utu0 = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 0), position = { 4.5, 0.5 }, direction = D.north, force = "player" })
+    local p_utu = surface.create_entity({ name = ug_pipe, position = { 4.5, 4.5 }, direction = D.south, force = "player" })
+    local ch_utu = core.autoconnect_underground_pipe(p_utu, player, nil, nil)
+    local c_utu_after = core.find_connector_at(surface, { 4.5, 0.5 })
+    local m0_utu_ok = ch_utu and c_utu0 and c_utu_after and c_utu_after.valid
+      and (core.get_connector_world_mask(c_utu_after) == 4)
+      and (ctx.fluid_seg(p_utu) ~= nil) and (ctx.fluid_seg(p_utu) == ctx.fluid_seg(c_utu_after))
+      and (inv.get_item_count(utu_item) == 0)
+
+    -- 3. Perpendicular m5 -> m7 costs 1 item; untouched when unaffordable
+    inv.clear()
+    surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 5), position = { 10.5, 0.5 }, direction = D.north, force = "player" })
+    local p_no_cost = surface.create_entity({ name = ug_pipe, position = { 14.5, 0.5 }, direction = D.east, force = "player" })
+    local ch_no_cost = core.autoconnect_underground_pipe(p_no_cost, player, nil, nil)
+    local m5_still = core.find_connector_at(surface, { 10.5, 0.5 })
+    local unafford_ok = (not ch_no_cost) and m5_still and m5_still.valid and (core.get_connector_world_mask(m5_still) == 5)
+
+    inv.insert({ name = gtu_item, count = 2 })
+    local ch_cost = core.autoconnect_underground_pipe(p_no_cost, player, nil, nil)
+    local m7_after = core.find_connector_at(surface, { 10.5, 0.5 })
+    local afford_ok = ch_cost and m7_after and m7_after.valid
+      and (core.get_connector_world_mask(m7_after) == 7)
+      and (ctx.fluid_seg(p_no_cost) ~= nil) and (ctx.fluid_seg(p_no_cost) == ctx.fluid_seg(m7_after))
+      and (inv.get_item_count(gtu_item) == 1)
+
+    -- 4. Same-direction m8 -> m10 extends at 0 extra cost and joins all 3 segments
+    inv.clear()
+    surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 2), position = { 20.5, 0.5 }, direction = D.north, force = "player" })
+    surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 8), position = { 24.5, 0.5 }, direction = D.north, force = "player" })
+    local p_ext = surface.create_entity({ name = ug_pipe, position = { 28.5, 0.5 }, direction = D.east, force = "player" })
+    local ch_ext = core.autoconnect_underground_pipe(p_ext, player, nil, nil)
+    local c_ext_l = core.find_connector_at(surface, { 20.5, 0.5 })
+    local c_ext_m = core.find_connector_at(surface, { 24.5, 0.5 })
+    local extend_ok = ch_ext and c_ext_l and c_ext_m
+      and (core.get_connector_world_mask(c_ext_m) == 10)
+      and (ctx.fluid_seg(p_ext) ~= nil)
+      and (ctx.fluid_seg(p_ext) == ctx.fluid_seg(c_ext_m))
+      and (ctx.fluid_seg(c_ext_m) == ctx.fluid_seg(c_ext_l))
+      and (inv.get_item_count(gtu_item) == 0)
+
+    -- 5. Fluid conflict: FLUID_A skips perpendicular FLUID_B m5 to hit FLUID_A m0; refuses lone FLUID_B m0
+    inv.clear()
+    inv.insert({ name = gtu_item, count = 5 })
+    surface.create_entity({ name = reg_pipe, position = { 0.5, 19.5 }, force = "player" }).add_fluid(1, { name = FLUID_A, amount = 50 })
+    surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 0), position = { 0.5, 20.5 }, direction = D.north, force = "player" })
+    local perp_b = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 5), position = { 4.5, 20.5 }, direction = D.north, force = "player" })
+    perp_b.add_fluid(1, { name = FLUID_B, amount = 50 })
+    surface.create_entity({ name = reg_pipe, position = { 8.5, 20.5 }, force = "player" }).add_fluid(1, { name = FLUID_A, amount = 50 })
+    local p_fa = surface.create_entity({ name = ug_pipe, position = { 7.5, 20.5 }, direction = D.east, force = "player" })
+    local ch_skip = core.autoconnect_underground_pipe(p_fa, player, nil, nil)
+    local fa_dst = core.find_connector_at(surface, { 0.5, 20.5 })
+    local perp_b_after = core.find_connector_at(surface, { 4.5, 20.5 })
+    local skip_conflict_ok = ch_skip and fa_dst and perp_b_after
+      and (core.get_connector_world_mask(fa_dst) == 2)
+      and (core.get_connector_world_mask(perp_b_after) == 5)
+      and (ctx.fluid_seg(p_fa) == ctx.fluid_seg(fa_dst))
+      and (ctx.fluid_seg(p_fa) ~= ctx.fluid_seg(perp_b_after))
+
+    surface.create_entity({ name = reg_pipe, position = { 20.5, 19.5 }, force = "player" }).add_fluid(1, { name = FLUID_B, amount = 50 })
+    surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 0), position = { 20.5, 20.5 }, direction = D.north, force = "player" })
+    surface.create_entity({ name = reg_pipe, position = { 25.5, 20.5 }, force = "player" }).add_fluid(1, { name = FLUID_A, amount = 50 })
+    local p_lone_a = surface.create_entity({ name = ug_pipe, position = { 24.5, 20.5 }, direction = D.east, force = "player" })
+    local ch_lone = core.autoconnect_underground_pipe(p_lone_a, player, nil, nil)
+    local lone_b_after = core.find_connector_at(surface, { 20.5, 20.5 })
+    local lone_conflict_ok = (not ch_lone) and lone_b_after and (core.get_connector_world_mask(lone_b_after) == 0)
+
+    -- 6. No hijacking: existing open opposing pipe-to-ground behind perpendicular m5 wins and m5 stays m5
+    surface.create_entity({ name = ug_pipe, position = { 30.5, 20.5 }, direction = D.west, force = "player" })
+    surface.create_entity({ name = shared.entity_name(t1_id, "utu", 5), position = { 33.5, 20.5 }, direction = D.north, force = "player" })
+    local p_no_hijack = surface.create_entity({ name = ug_pipe, position = { 36.5, 20.5 }, direction = D.east, force = "player" })
+    local ch_hijack = core.autoconnect_underground_pipe(p_no_hijack, player, nil, nil)
+    local mid_no_hijack = core.find_connector_at(surface, { 33.5, 20.5 })
+    local no_hijack_ok = (not ch_hijack) and mid_no_hijack and (core.get_connector_world_mask(mid_no_hijack) == 5)
+
+    -- 7. Ghosts: ghost pipe -> ghost m0, ghost pipe -> real m5 (order_upgrade), real pipe -> ghost m0
+    inv.clear()
+    surface.create_entity({ name = "entity-ghost", inner_name = shared.entity_name(t1_id, "gtu", 0), position = { 0.5, 35.5 }, direction = D.north, force = "player" })
+    local gp1 = surface.create_entity({ name = "entity-ghost", inner_name = ug_pipe, position = { 4.5, 35.5 }, direction = D.east, force = "player" })
+    local ch_g1 = core.autoconnect_underground_pipe(gp1, player, nil, nil)
+    local gh_c1 = core.find_connector_at(surface, { 0.5, 35.5 })
+    local gh_to_gh_ok = ch_g1 and gh_c1 and core.is_ghost(gh_c1) and (core.get_connector_world_mask(gh_c1) == 2)
+
+    local real_m5_gh = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 5), position = { 10.5, 35.5 }, direction = D.north, force = "player" })
+    local gp2 = surface.create_entity({ name = "entity-ghost", inner_name = ug_pipe, position = { 14.5, 35.5 }, direction = D.east, force = "player" })
+    local ch_g2 = core.autoconnect_underground_pipe(gp2, player, nil, nil)
+    local up_tgt_g2 = real_m5_gh.to_be_upgraded() and real_m5_gh.get_upgrade_target() or nil
+    local gh_to_real_ok = ch_g2 and real_m5_gh.to_be_upgraded()
+      and (up_tgt_g2 ~= nil and up_tgt_g2.name == shared.entity_name(t1_id, "gtu", 7))
+      and (inv.get_item_count(gtu_item) == 0)
+
+    surface.create_entity({ name = "entity-ghost", inner_name = shared.entity_name(t1_id, "gtu", 0), position = { 20.5, 35.5 }, direction = D.north, force = "player" })
+    local rp_gh = surface.create_entity({ name = ug_pipe, position = { 24.5, 35.5 }, direction = D.east, force = "player" })
+    local ch_g3 = core.autoconnect_underground_pipe(rp_gh, player, nil, nil)
+    local gh_c3 = core.find_connector_at(surface, { 20.5, 35.5 })
+    local real_to_gh_ok = ch_g3 and gh_c3 and core.is_ghost(gh_c3) and (core.get_connector_world_mask(gh_c3) == 2)
+
+    -- 8. Remote actor queues order_upgrade on real m5 without touching inventory
+    local r_inv = game.create_inventory(10)
+    r_inv.insert({ name = gtu_item, count = 5 })
+    local remote_p = ctx.make_mock_actor({
+      index = 93,
+      controller_type = defines.controllers.remote,
+      inventory = r_inv,
+    })
+    local real_m5_rem = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 5), position = { 30.5, 35.5 }, direction = D.north, force = "player" })
+    local rp_rem = surface.create_entity({ name = ug_pipe, position = { 34.5, 35.5 }, direction = D.east, force = "player" })
+    local ch_rem = core.autoconnect_underground_pipe(rp_rem, remote_p, nil, nil)
+    local up_tgt_rem = real_m5_rem.to_be_upgraded() and real_m5_rem.get_upgrade_target() or nil
+    local remote_ok = ch_rem and real_m5_rem.to_be_upgraded()
+      and (up_tgt_rem ~= nil and up_tgt_rem.name == shared.entity_name(t1_id, "gtu", 7))
+      and (r_inv.get_item_count(gtu_item) == 5)
+    r_inv.destroy()
+
+    -- 9. Out of range does not open m0
+    local gtu_reach = shared.tier_distance(t1_id, "gtu")
+    local far_c = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 0), position = { 0.5, 50.5 }, direction = D.north, force = "player" })
+    local p_far = surface.create_entity({ name = ug_pipe, position = { 0.5 + gtu_reach + 2, 50.5 }, direction = D.east, force = "player" })
+    local ch_far = core.autoconnect_underground_pipe(p_far, player, nil, nil)
+    local range_ok = (not ch_far) and far_c.valid and (core.get_connector_world_mask(far_c) == 0)
+
+    -- 10. Setting disabled prevents opening m0
+    player.mod_settings["cfh-autoconnect-underground-pipes"] = { value = false }
+    local off_c = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 0), position = { 30.5, 50.5 }, direction = D.north, force = "player" })
+    local p_off = surface.create_entity({ name = ug_pipe, position = { 34.5, 50.5 }, direction = D.east, force = "player" })
+    local ch_off = core.autoconnect_underground_pipe(p_off, player, nil, nil)
+    player.mod_settings["cfh-autoconnect-underground-pipes"] = nil
+    local disabled_ok = (not ch_off) and off_c.valid and (core.get_connector_world_mask(off_c) == 0)
+
+    local ok = default_ok and m0_gtu_ok and m0_utu_ok and unafford_ok and afford_ok
+      and extend_ok and skip_conflict_ok and lone_conflict_ok and no_hijack_ok
+      and gh_to_gh_ok and gh_to_real_ok and real_to_gh_ok and remote_ok
+      and range_ok and disabled_ok
+    return ok, string.format(
+      "dflt=%s g0=%s u0=%s unaf=%s af=%s ext=%s skip=%s lone=%s nohij=%s g2g=%s g2r=%s r2g=%s rem=%s rng=%s off=%s",
+      tostring(default_ok), tostring(m0_gtu_ok), tostring(m0_utu_ok), tostring(unafford_ok),
+      tostring(afford_ok), tostring(extend_ok), tostring(skip_conflict_ok), tostring(lone_conflict_ok),
+      tostring(no_hijack_ok), tostring(gh_to_gh_ok), tostring(gh_to_real_ok), tostring(real_to_gh_ok),
+      tostring(remote_ok), tostring(range_ok), tostring(disabled_ok)
+    )
+  end,
+})
+
 return {
   name = "autoconnect_and_recent_bias",
   description = "Auto-connect chaining, inline splits, m0 defaults, and recent-placement priority bias",

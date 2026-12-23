@@ -125,20 +125,22 @@ for _, tier in ipairs(shared.TIERS) do
     end
 
     for mask = 0, 15 do
-      local gtu_real = data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][shared.entity_name(tier.id, "gtu", mask)]
-      if gtu_real then
-        if gtu_real.fluid_box then
-          if covers then
-            gtu_real.fluid_box.pipe_covers = util.table.deepcopy(covers)
+      for _, gname in ipairs(shared.all_real_entity_names(tier.id, "gtu", mask)) do
+        local gtu_real = data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][gname]
+        if gtu_real then
+          if gtu_real.fluid_box then
+            if covers then
+              gtu_real.fluid_box.pipe_covers = util.table.deepcopy(covers)
+            end
+            if covers_frozen then
+              gtu_real.fluid_box.pipe_covers_frozen = util.table.deepcopy(covers_frozen)
+            end
           end
-          if covers_frozen then
-            gtu_real.fluid_box.pipe_covers_frozen = util.table.deepcopy(covers_frozen)
+          if src_pics then
+            gtu_real.integration_patch_render_layer = "floor"
+            gtu_real.integration_patch = sprites.make_connector_plate_pictures(tier, "gtu", mask)
+            gtu_real.pictures = sprites.make_connector_top_pictures(tier, "gtu", mask, src_pics, src_pipe_pics)
           end
-        end
-        if src_pics then
-          gtu_real.integration_patch_render_layer = "floor"
-          gtu_real.integration_patch = sprites.make_connector_plate_pictures(tier, "gtu", mask)
-          gtu_real.pictures = sprites.make_connector_top_pictures(tier, "gtu", mask, src_pics, src_pipe_pics)
         end
       end
       local gtu_prev = data.raw["storage-tank"] and data.raw["storage-tank"][shared.preview_name(tier.id, "gtu", mask)]
@@ -352,12 +354,14 @@ if mods["reskins-framework"] then
 
         -- Real, preview, and cursor prototypes for masks 0..15
         for mask = 0, 15 do
-          local re = data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][shared.entity_name(tier.id, kind, mask)]
-          if re then
-            re.integration_patch_render_layer = "floor"
-            re.integration_patch = sprites.make_connector_plate_pictures(palette_tier, kind, mask)
-            re.pictures = sprites.make_connector_top_pictures(palette_tier, kind, mask)
-            re.icons = util.table.deepcopy(labeled_icons)
+          for _, rname in ipairs(shared.all_real_entity_names(tier.id, kind, mask)) do
+            local re = data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][rname]
+            if re then
+              re.integration_patch_render_layer = "floor"
+              re.integration_patch = sprites.make_connector_plate_pictures(palette_tier, kind, mask)
+              re.pictures = sprites.make_connector_top_pictures(palette_tier, kind, mask)
+              re.icons = util.table.deepcopy(labeled_icons)
+            end
           end
 
           local pname = shared.preview_name(tier.id, kind, mask)
@@ -694,16 +698,18 @@ do
       end
 
       for mask = 0, 15 do
-        local real = data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][shared.entity_name(tier.id, kind, mask)]
-        if real then
-          apply_ug_coll(real.fluid_box, ug_coll)
-          if src_kw and src_kw > 0 then
-            local per_port_kw = src_kw * math.max(1, reach / math.max(1, src_reach))
-            if vanilla_kw and vanilla_kw > 0 then
-              per_port_kw = math.max(per_port_kw, vanilla_kw * math.max(1, reach / math.max(1, vanilla_reach)))
+        for _, rname in ipairs(shared.all_real_entity_names(tier.id, kind, mask)) do
+          local real = data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][rname]
+          if real then
+            apply_ug_coll(real.fluid_box, ug_coll)
+            if src_kw and src_kw > 0 then
+              local per_port_kw = src_kw * math.max(1, reach / math.max(1, src_reach))
+              if vanilla_kw and vanilla_kw > 0 then
+                per_port_kw = math.max(per_port_kw, vanilla_kw * math.max(1, reach / math.max(1, vanilla_reach)))
+              end
+              local ports = math.max(1, shared.mask_popcount(mask))
+              real.heating_energy = tostring(round_up_10(per_port_kw * ports)) .. "kW"
             end
-            local ports = math.max(1, shared.mask_popcount(mask))
-            real.heating_energy = tostring(round_up_10(per_port_kw * ports)) .. "kW"
           end
         end
 

@@ -6,7 +6,12 @@ local sprites = require("prototypes.sprites")
 local D = defines.direction
 local DIR_LIST = { D.north, D.east, D.south, D.west }
 local BIT_FOR_DIR = { [D.north] = 1, [D.east] = 2, [D.south] = 4, [D.west] = 8 }
-local CFH_ICON_DRAW_SPEC = { scale = 0.36, shift = { 0, 6.5 / 64 } }
+-- Alt-mode fluid icon placement (see dev/docs/internals/README.md).
+-- GTU splits North vs East/South/West (`-d`) variants because `icon_draw_specification.shift`
+-- cannot vary by direction; do NOT move `shared.GTU_PLATE_SHIFT` to chase icon centering.
+local CFH_ICON_DRAW_SPEC         = { scale = 0.28, shift = { 0, 10.5 / 64 } }
+local CFH_GTU_N_ICON_DRAW_SPEC   = { scale = 0.28, shift = { 0,  6.5 / 64 } }
+local CFH_GTU_ESW_ICON_DRAW_SPEC = { scale = 0.28, shift = { 0, 13.5 / 64 } }
 local HAS_SE = (mods and mods["space-exploration"] ~= nil)
 local HIDDEN_ORDER_PREFIX = (shared.PACK_CONFIG.defaults.guide_order_prefix == "cube") and "cube-" or ""
 
@@ -142,7 +147,9 @@ local SIBLINGS_BY_KIND = { gtu = {}, utu = {} }
 for _, t in ipairs(shared.TIERS) do
   for _, k in ipairs({ "gtu", "utu" }) do
     for m = 0, 15 do
-      table.insert(SIBLINGS_BY_KIND[k], shared.entity_name(t.id, k, m))
+      for _, rname in ipairs(shared.all_real_entity_names(t.id, k, m)) do
+        table.insert(SIBLINGS_BY_KIND[k], rname)
+      end
     end
   end
 end
@@ -238,7 +245,7 @@ local function make_chiral_gtu_furnace(base_ptg, tier, mask, reach, icons, ug_ca
     icons = util.table.deepcopy(icons),
     localised_name = variant_localised_name("gtu", tier.id, mask),
     localised_description = { "entity-description.cfh-gtu", tostring(reach) },
-    icon_draw_specification = util.table.deepcopy(CFH_ICON_DRAW_SPEC),
+    icon_draw_specification = util.table.deepcopy(CFH_GTU_N_ICON_DRAW_SPEC),
     flags = {
       "placeable-neutral",
       "player-creation",
@@ -329,7 +336,7 @@ local function make_connector_variants(tier, next_tier)
       e.icon_size = nil
       e.localised_name = { "", { kind_loc_key, { tier_loc_key } } }
       e.localised_description = { (kind == "gtu") and "entity-description.cfh-gtu" or "entity-description.cfh-utu", tostring(reach) }
-      e.icon_draw_specification = util.table.deepcopy(CFH_ICON_DRAW_SPEC)
+      e.icon_draw_specification = util.table.deepcopy((kind == "gtu") and CFH_GTU_N_ICON_DRAW_SPEC or CFH_ICON_DRAW_SPEC)
       e.flags = { "placeable-neutral", "player-creation", "not-upgradable" }
       e.max_health = tier.max_health
       e.fast_replaceable_group = "pipe"
@@ -365,7 +372,7 @@ local function make_connector_variants(tier, next_tier)
       real.icon_size = nil
       real.localised_name = var_loc_name
       real.localised_description = { (kind == "gtu") and "entity-description.cfh-gtu" or "entity-description.cfh-utu", tostring(reach) }
-      real.icon_draw_specification = util.table.deepcopy(CFH_ICON_DRAW_SPEC)
+      real.icon_draw_specification = util.table.deepcopy((kind == "gtu") and CFH_GTU_N_ICON_DRAW_SPEC or CFH_ICON_DRAW_SPEC)
       real.flags = { "placeable-neutral", "player-creation", "not-in-made-in" }
       real.hidden_in_factoriopedia = true
       real.max_health = tier.max_health
@@ -409,6 +416,27 @@ local function make_connector_variants(tier, next_tier)
         real.next_upgrade = nil
       end
       table.insert(entities, real)
+
+      if kind == "gtu" then
+        local real_d = util.table.deepcopy(real)
+        local dname = shared.entity_name(tier.id, "gtu", mask, D.south)
+        real_d.name = dname
+        real_d.icon_draw_specification = util.table.deepcopy(CFH_GTU_ESW_ICON_DRAW_SPEC)
+        real_d.order = hidden_order(string.format("cfh-%s-b-gtu-m%02d-d", tier.id, mask))
+        local pastable_d = {}
+        for _, sib in ipairs(SIBLINGS_BY_KIND.gtu) do
+          if sib ~= dname then
+            table.insert(pastable_d, sib)
+          end
+        end
+        real_d.additional_pastable_entities = pastable_d
+        if next_tier then
+          real_d.next_upgrade = shared.entity_name(next_tier.id, "gtu", mask, D.south)
+        else
+          real_d.next_upgrade = nil
+        end
+        table.insert(entities, real_d)
+      end
 
       -- Preview entity (furnace with use_mirroring for chiral GTUs; storage-tank otherwise)
       -- and Blueprint proxy entity (furnace with use_mirroring for chiral GTUs).

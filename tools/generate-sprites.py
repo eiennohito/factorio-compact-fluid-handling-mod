@@ -17,7 +17,7 @@ Architecture:
     Derived from a single 3D raised ground-plane chevron projected through
     Factorio's 45-degree orthographic camera (foreshortened Y = 0.707, visible
     3D south-facing thickness wall), clear of Alt-Mode fluid icons
-    (scale = 0.36 @ (64.0, 74.5) -> [52.5..75.5] x [63.0..86.0]).
+    (scale = 0.28; UTU/FC: 10.5/64, GTU-N: 6.5/64, GTU-ESW: 13.5/64).
 """
 
 import argparse

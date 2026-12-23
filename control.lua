@@ -478,10 +478,15 @@ function(event)
     end
     if is_pipe_related_entity(entity) then
       if recordable then
+        local ug_locked_fluid = nil
+        local recent_set = core.get_player_recent_set(player)
+        local pref_fluid = (player and storage.cursor_fluid and storage.cursor_fluid[player.index]) or nil
+        local _, locked_f = core.autoconnect_underground_pipe(entity, player, recent_set, pref_fluid)
+        ug_locked_fluid = locked_f
         local _, max_ug = core.get_underground_port_mask(entity)
         if max_ug and max_ug > 0 then
           core.record_recent_placed(player, entity)
-          update_cursor_fluid_from_entity(player, entity)
+          update_cursor_fluid_from_entity(player, entity, nil, ug_locked_fluid)
         end
       end
       guides.schedule_refresh_on_surface(entity.surface, nil)
@@ -496,7 +501,7 @@ function(event)
     if entity.type ~= "entity-ghost" then
       core.cleanup_mismatched_pump_gauges_at(entity.surface, entity.position, nil)
     end
-    local final_ent = (entity.mirroring or info.is_bp) and core.normalize_connector(entity) or entity
+    local final_ent = (entity.mirroring or info.is_bp or shared.needs_gtu_icon_normalization(info, entity.direction)) and core.normalize_connector(entity) or entity
     if final_ent and final_ent.valid then
       core.sync_overlays(final_ent)
       if shared.ISOLATE_PIPE_TIERS then
@@ -608,7 +613,7 @@ local function handle_non_player_built(event)
     end
     ---@type LuaEntity?
     local final_ent = entity
-    if entity.mirroring or info.is_bp then
+    if entity.mirroring or info.is_bp or shared.needs_gtu_icon_normalization(info, entity.direction) then
       final_ent = core.normalize_connector(entity)
     elseif info.kind == "utu" and entity.type ~= "entity-ghost" then
       local wmask = core.get_connector_world_mask(entity)
@@ -682,6 +687,15 @@ function(event)
   if held then
     update_cursor_fluid_from_entity(player, player.selected, held.tier)
     core.reset_recent_to_entity(player, player.selected)
+  else
+    local sel = player.selected
+    if sel and sel.valid then
+      local etype = (sel.type == "entity-ghost") and sel.ghost_type or sel.type
+      if etype == "pipe-to-ground" and shared.parse_entity_name(core.effective_name(sel)) == nil then
+        update_cursor_fluid_from_entity(player, sel)
+        core.reset_recent_to_entity(player, sel)
+      end
+    end
   end
   guides.refresh_for_player(player)
 end)
@@ -811,6 +825,16 @@ function(event)
   local player = event.player_index and game.get_player(event.player_index)
   if entity and entity.valid then
     local ename = core.effective_name(entity)
+    if shared.needs_gtu_icon_normalization(shared.parse_entity_name(ename), entity.direction) then
+      local norm = core.normalize_connector(entity)
+      if norm and norm.valid then
+        entity = norm
+        ename = core.effective_name(entity)
+        if player and player.valid then
+          player.selected = norm
+        end
+      end
+    end
     if shared.ISOLATE_PIPE_TIERS and shared.is_flow_control_entity(ename) then
       local reconciled, changed = core.reconcile_flow_control_categories(entity, player)
       if changed and reconciled and reconciled.valid then

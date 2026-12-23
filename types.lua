@@ -237,6 +237,7 @@
 ---@field is_auto boolean
 ---@field is_preview boolean
 ---@field is_bp boolean
+---@field is_down_shift? boolean
 
 ---@class CFH.ParsedItem
 ---@field tier string
@@ -278,6 +279,7 @@
 ---@field dir defines.direction
 ---@field dist integer
 ---@field cat string
+---@field cats? string[]
 
 ---@class CFH.ProtoMeta
 ---@field is_cfh boolean

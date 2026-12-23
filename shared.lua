@@ -85,6 +85,7 @@ M.DIR_VECTOR = {
 
 -- Per-direction GTU ground-plate shift (in tiles) to center the faux-45-degree socket
 -- under vanilla/modded pipe-to-ground ground flanges.
+-- Do NOT move these offsets to adjust Alt-mode icon alignment; see dev/docs/internals/README.md.
 ---@type table<defines.direction, [number, number]>
 M.GTU_PLATE_SHIFT = {
   [D.north] = { 0, -4.0 / 64 },
@@ -347,9 +348,35 @@ end
 ---@param tier_id string
 ---@param kind CFH.ConnectorKind
 ---@param mask CFH.BitMask
+---@param dir? defines.direction
 ---@return string
-function M.entity_name(tier_id, kind, mask)
-  return M.MOD_PREFIX .. tier_id .. "-" .. kind .. "-m" .. tostring(mask)
+function M.entity_name(tier_id, kind, mask, dir)
+  local base = M.MOD_PREFIX .. tier_id .. "-" .. kind .. "-m" .. tostring(mask)
+  if kind == "gtu" and dir ~= nil and dir ~= D.north then
+    return base .. "-d"
+  end
+  return base
+end
+
+---@param tier_id string
+---@param kind CFH.ConnectorKind
+---@param mask CFH.BitMask
+---@return string[]
+function M.all_real_entity_names(tier_id, kind, mask)
+  if kind == "gtu" then
+    return { M.entity_name(tier_id, "gtu", mask), M.entity_name(tier_id, "gtu", mask, D.south) }
+  end
+  return { M.entity_name(tier_id, kind, mask) }
+end
+
+---@param info? CFH.ParsedEntity
+---@param dir? defines.direction
+---@return boolean
+function M.needs_gtu_icon_normalization(info, dir)
+  if not info or info.kind ~= "gtu" or info.is_auto or info.is_preview or info.is_bp then
+    return false
+  end
+  return (dir ~= nil and dir ~= D.north) ~= (info.is_down_shift == true)
 end
 
 ---@param tier_id string
@@ -526,9 +553,16 @@ function M.parse_entity_name(name)
   end
 
   if not res then
+    local dt, dm = name:match("^cfh%-([a-z0-9]+)%-gtu%-m(%d+)%-d$")
+    if dt and M.TIER_MAP[dt] then
+      res = { tier = dt, kind = "gtu", mask = tonumber(dm), is_auto = false, is_preview = false, is_bp = false, is_down_shift = true }
+    end
+  end
+
+  if not res then
     local t, k, m = name:match("^cfh%-([a-z0-9]+)%-(g?u?tu)%-m(%d+)$")
     if t and M.TIER_MAP[t] and (k == "gtu" or k == "utu") then
-      res = { tier = t, kind = k, mask = tonumber(m), is_auto = false, is_preview = false, is_bp = false }
+      res = { tier = t, kind = k, mask = tonumber(m), is_auto = false, is_preview = false, is_bp = false, is_down_shift = false }
     end
   end
 

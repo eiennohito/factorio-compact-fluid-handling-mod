@@ -76,6 +76,7 @@ local function create_actor_internal(surface, opts)
     cursor_stack = cursor_stack,
     cursor_ghost = nil,
     selected = nil,
+    mod_settings = opts.mod_settings or {},
     can_reach_entity = opts.can_reach_entity,
     _last_flying_text = nil,
     is_cursor_blueprint = function() return false end,
@@ -310,6 +311,7 @@ function M.create_context()
     end
     player.cursor_ghost = nil
     player.selected = nil
+    player.mod_settings = {}
     player.cheat_mode = false
     player.position = { x = 0, y = 0 }
     player._last_flying_text = nil

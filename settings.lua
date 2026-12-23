@@ -1,9 +1,17 @@
--- Startup mod settings for Compact Fluid Handling.
+-- Mod settings for Compact Fluid Handling.
 
 local compat = require("compat.init")
 local active_pack, pack_config = compat.get_active()
 
-local mod_settings = {}
+local mod_settings = {
+  {
+    type = "bool-setting",
+    name = "cfh-autoconnect-underground-pipes",
+    setting_type = "runtime-per-user",
+    default_value = true,
+    order = "a",
+  },
+}
 
 if not compat.is_native_pipe_tier_isolated(active_pack, pack_config) then
   table.insert(mod_settings, {
