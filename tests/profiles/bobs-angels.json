@@ -1,0 +1,7 @@
+{
+  "description": "Bob's Logistics + Angel's Petrochem (multi-tier pipes + built-in valves)",
+  "dlcs": false,
+  "mods": ["boblogistics", "angelspetrochem"],
+  "settings": {},
+  "config_change": true
+}

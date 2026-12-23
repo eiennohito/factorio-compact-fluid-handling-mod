@@ -1,0 +1,9 @@
+{
+  "description": "Base + Configurable Valves + Valves with isolated pipe tiers",
+  "dlcs": false,
+  "mods": ["configurable-valves", "valves"],
+  "settings": {
+    "cfh-isolate-pipe-tiers": true
+  },
+  "config_change": true
+}

@@ -1,0 +1,7 @@
+{
+  "description": "Nullius overhaul (native multi-tier isolation + Configurable Valves)",
+  "dlcs": false,
+  "mods": ["nullius"],
+  "settings": {},
+  "config_change": true
+}

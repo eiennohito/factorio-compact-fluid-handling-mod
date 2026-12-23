@@ -6,7 +6,20 @@ local guides = require("scripts.guides")
 
 local HAS_TESTS = pcall(require, "tests.manifest")
 local DEV_TOOLS_ENABLED = HAS_TESTS and settings.startup["cfh-enable-dev-tools"] and settings.startup["cfh-enable-dev-tools"].value == true
-local test_runner = DEV_TOOLS_ENABLED and require("tests.runner") or nil
+local test_runner = nil
+if HAS_TESTS and script.active_mods["workspace-test-harness"] then
+  test_runner = require("__workspace-test-harness__.runner").register({
+    mod_name = "compact-fluid-handling",
+    tag = "CFH-TEST",
+    extra_summary = function()
+      return string.format(
+        "pack=%s cv=%s",
+        tostring(shared.PACK_ID),
+        tostring(script.active_mods["configurable-valves"] ~= nil)
+      )
+    end,
+  })
+end
 
 local D = defines.direction
 
@@ -1088,6 +1101,17 @@ if DEV_TOOLS_ENABLED and test_runner then
     end
   end)
 
+  remote.add_interface("compact-fluid-handling", {
+    run_tests = function(filter)
+      return test_runner.run(filter)
+    end,
+    list_tests = function()
+      return test_runner.list()
+    end,
+  })
+end
+
+if DEV_TOOLS_ENABLED then
   commands.add_command("cfh-kit", "Give test kit of Compact Fluid Handling items", ---@param cmd CustomCommandData
   function(cmd)
     local player = cmd.player_index and game.get_player(cmd.player_index)
@@ -1112,13 +1136,4 @@ if DEV_TOOLS_ENABLED and test_runner then
       end
     end
   end)
-
-  remote.add_interface("compact-fluid-handling", {
-    run_tests = function(filter)
-      return test_runner.run(filter)
-    end,
-    list_tests = function()
-      return test_runner.list()
-    end,
-  })
 end

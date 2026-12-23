@@ -1,0 +1,7 @@
+{
+  "description": "Base Factorio + Configurable Valves + Valves",
+  "dlcs": false,
+  "mods": ["configurable-valves", "valves"],
+  "settings": {},
+  "config_change": true
+}

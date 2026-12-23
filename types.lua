@@ -503,9 +503,9 @@
 ---@class CFH.TestResult
 ---@field suite string
 ---@field case string
----@field name string
+---@field id string
 ---@field ok boolean
----@field detail string
+---@field detail? string
 
 ---@class CFH.Storage
 ---@field cursors? table<integer, CFH.CursorState>

@@ -1,0 +1,7 @@
+{
+  "description": "Base Factorio only (no optional valve/pump mods)",
+  "dlcs": false,
+  "mods": [],
+  "settings": {},
+  "config_change": true
+}
