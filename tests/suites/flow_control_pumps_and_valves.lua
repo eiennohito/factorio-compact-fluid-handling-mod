@@ -708,6 +708,59 @@ table.insert(cases, {
   end,
 })
 
+table.insert(cases, {
+  name = "on_configuration_changed_sync_all_overlays_without_cv",
+  description = "on_configuration_changed cleanup and sync_all_overlays succeed with or without configurable-valves and regenerate GTU overlays",
+  run = function(ctx)
+    local surface = ctx.surface
+    local t1_id = ctx.t1_id
+
+    local gtu_n = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 1), position = { 2.5, 2.5 }, direction = D.north, force = "player" })
+    local gtu_s = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 1, D.south), position = { 4.5, 2.5 }, direction = D.south, force = "player" })
+    local utu = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 5), position = { 6.5, 2.5 }, direction = D.north, force = "player" })
+    local pump = surface.create_entity({ name = "cfh-ug-small-pump-1", position = { 8.5, 2.5 }, direction = D.north, force = "player" })
+    local valve = nil
+    if shared.HAS_UG_VALVE and shared.VALVES[1] then
+      valve = surface.create_entity({ name = shared.VALVES[1].name, position = { 10.5, 2.5 }, direction = D.north, force = "player" })
+    end
+    local cv_pump = nil
+    local has_cv = script.active_mods["configurable-valves"] ~= nil
+    if has_cv then
+      cv_pump = surface.create_entity({ name = "cfh-ug-small-pump-1-cv", position = { 12.5, 2.5 }, direction = D.north, force = "player", raise_built = true })
+    end
+
+    guides.clear_legacy_crossing_renders()
+    core.cleanup_orphaned_auto_entities()
+    if shared.ISOLATE_PIPE_TIERS then
+      core.reconcile_all_flow_controls()
+    end
+    core.cleanup_legacy_pump_gauges()
+    core.sync_all_cv_pump_gauges()
+    core.sync_all_overlays()
+    core.clear_all_hover_lines()
+
+    local function has_single_valid_overlay(ent)
+      local uid = ent and ent.valid and ent.unit_number or nil
+      local ov = uid and storage.overlays and storage.overlays[uid] or nil
+      return (ov ~= nil and #ov == 1 and ov[1] ~= nil and ov[1].valid) == true
+    end
+
+    local cv_state_ok = has_cv or (prototypes.entity["cfh-ug-small-pump-1-cv"] == nil)
+    local gtu_n_ok = has_single_valid_overlay(gtu_n)
+    local gtu_s_ok = has_single_valid_overlay(gtu_s)
+    local ents_ok = (gtu_n and gtu_n.valid and gtu_s and gtu_s.valid and utu and utu.valid and pump and pump.valid
+      and ((not shared.HAS_UG_VALVE) or (valve and valve.valid))
+      and ((not has_cv) or (cv_pump and cv_pump.valid))) == true
+
+    if gtu_n and gtu_n.valid then core.clear_overlays(gtu_n.unit_number) end
+    if gtu_s and gtu_s.valid then core.clear_overlays(gtu_s.unit_number) end
+
+    local ok = cv_state_ok and gtu_n_ok and gtu_s_ok and ents_ok
+    return ok, string.format("cv_state=%s gtu_n=%s gtu_s=%s ents=%s has_cv=%s",
+      tostring(cv_state_ok), tostring(gtu_n_ok), tostring(gtu_s_ok), tostring(ents_ok), tostring(has_cv))
+  end,
+})
+
 return {
   name = "flow_control_pumps_and_valves",
   description = "Underground valve & small pump behavior, CV cycling/gauges/paste, proxies, and hover lines",

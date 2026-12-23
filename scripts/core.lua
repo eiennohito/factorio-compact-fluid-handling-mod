@@ -908,7 +908,9 @@ function M.is_fc_side_connected(entity, world_dir)
     if not (surface and surface.valid) then return false end
     local sfx = (world_dir == entity.direction) and "-output" or ((world_dir == shared.opposite_dir(entity.direction)) and "-input" or nil)
     if not sfx then return false end
-    local g = surface.find_entity(gauge_base .. sfx, entity.position)
+    local gname = gauge_base .. sfx
+    if not prototypes.entity[gname] then return false end
+    local g = surface.find_entity(gname, entity.position)
     if g and g.valid then
       return entity_has_live_ug_connection_in_dir(g, world_dir)
     end
@@ -1881,19 +1883,26 @@ function M.sync_all_overlays()
     for _, k in ipairs({ "gtu", "utu" }) do
       for m = 0, 15 do
         for _, rname in ipairs(shared.all_real_entity_names(t.id, k, m)) do
-          table.insert(target_names, rname)
+          if prototypes.entity[rname] then
+            table.insert(target_names, rname)
+          end
         end
       end
     end
   end
   if shared.HAS_UG_VALVE then
     for vname, _ in pairs(shared.VALVE_NAMES) do
-      table.insert(target_names, vname)
+      if prototypes.entity[vname] then
+        table.insert(target_names, vname)
+      end
     end
   end
   for pname, _ in pairs(shared.PUMP_NAMES) do
-    table.insert(target_names, pname)
+    if prototypes.entity[pname] then
+      table.insert(target_names, pname)
+    end
   end
+  if #target_names == 0 then return end
 
   for _, surface in pairs(game.surfaces) do
     if surface and surface.valid then
@@ -3931,7 +3940,7 @@ function M.adapt_flow_control_side(entity, world_dir, desired_cat, player)
   local ginfo = GAUGE_TO_CV_PUMP[ename]
   if ginfo then
     local surface = entity.surface
-    if not (surface and surface.valid) then return entity, false end
+    if not (surface and surface.valid and prototypes.entity[ginfo.cv]) then return entity, false end
     fc_ent = surface.find_entity(ginfo.cv, entity.position)
     if not (fc_ent and fc_ent.valid) then return entity, false end
     ename = M.effective_name(fc_ent)
@@ -4400,8 +4409,14 @@ function M.cleanup_orphaned_auto_entities()
   if not game then return 0 end
   local auto_names = {}
   for _, t in ipairs(shared.TIERS) do
-    table.insert(auto_names, shared.auto_name(t.id, "gtu"))
-    table.insert(auto_names, shared.auto_name(t.id, "utu"))
+    local gtu_auto = shared.auto_name(t.id, "gtu")
+    if prototypes.entity[gtu_auto] then
+      table.insert(auto_names, gtu_auto)
+    end
+    local utu_auto = shared.auto_name(t.id, "utu")
+    if prototypes.entity[utu_auto] then
+      table.insert(auto_names, utu_auto)
+    end
   end
   local fc_auto_names = {}
   for auto_name, _ in pairs(shared.FLOW_CONTROL_AUTO_TO_REAL) do
@@ -4413,25 +4428,27 @@ function M.cleanup_orphaned_auto_entities()
   local removed = 0
   for _, surf in pairs(game.surfaces) do
     if surf and surf.valid then
-      for _, ae in ipairs(surf.find_entities_filtered({ name = auto_names })) do
-        if ae.valid and ae.type ~= "entity-ghost" then
-          local area = {
-            { ae.position.x - 0.35, ae.position.y - 0.35 },
-            { ae.position.x + 0.35, ae.position.y + 0.35 },
-          }
-          local has_real_variant = false
-          for _, other in ipairs(surf.find_entities_filtered({ area = area })) do
-            if other.valid and other ~= ae and other.type ~= "entity-ghost" then
-              local oinfo = shared.parse_entity_name(other.name)
-              if oinfo and not oinfo.is_auto and not oinfo.is_preview then
-                has_real_variant = true
-                break
+      if #auto_names > 0 then
+        for _, ae in ipairs(surf.find_entities_filtered({ name = auto_names })) do
+          if ae.valid and ae.type ~= "entity-ghost" then
+            local area = {
+              { ae.position.x - 0.35, ae.position.y - 0.35 },
+              { ae.position.x + 0.35, ae.position.y + 0.35 },
+            }
+            local has_real_variant = false
+            for _, other in ipairs(surf.find_entities_filtered({ area = area })) do
+              if other.valid and other ~= ae and other.type ~= "entity-ghost" then
+                local oinfo = shared.parse_entity_name(other.name)
+                if oinfo and not oinfo.is_auto and not oinfo.is_preview then
+                  has_real_variant = true
+                  break
+                end
               end
             end
-          end
-          if has_real_variant then
-            ae.destroy()
-            removed = removed + 1
+            if has_real_variant then
+              ae.destroy()
+              removed = removed + 1
+            end
           end
         end
       end
