@@ -49,9 +49,17 @@ Include your Factorio and mod versions, active overhauls, and pipe tier settings
 
 ## Working from source
 
-The repository root is the mod directory. For a development install, link it into your Factorio mods directory as `compact-fluid-handling` and use a separate test save.
+The repository root is the mod directory. For a standalone install, link it into your Factorio mods directory as `compact-fluid-handling` and use a separate test save.
 
-- [Test suite](tests/README.md) covers running individual cases and adding regression tests.
+For static checks, LuaLS typechecking, packaging, and running the multi-profile headless test suite, clone this repository into `mods/compact-fluid-handling` inside [factorio-dev-workspace](https://github.com/eiennohito/factorio-dev-workspace):
+
+```bash
+git clone https://github.com/eiennohito/factorio-compact-fluid-handling-mod.git mods/compact-fluid-handling
+./tools/check-mod.py compact-fluid-handling --strict
+./tools/test-mod.py compact-fluid-handling --all-profiles
+```
+
+- [Test suite](tests/README.md) covers running individual profiles/cases and adding regression tests.
 - [Implementation notes](dev/docs/internals/README.md) trace a placement from preview through fluid checks and inventory changes.
 
 ## Credits
