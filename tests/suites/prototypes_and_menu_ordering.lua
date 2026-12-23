@@ -164,11 +164,15 @@ table.insert(cases, {
     local surface = ctx.surface
     local t1_id = ctx.t1_id
 
+    local order_diag = ""
     local function strictly_ordered(proto_tbl, names)
       for i = 1, #names - 1 do
         local a = proto_tbl[names[i]]
         local b = proto_tbl[names[i + 1]]
         if not (a and b and a.subgroup.name == b.subgroup.name and a.order < b.order) then
+          order_diag = string.format(" %s(%s,%s)>=%s(%s,%s)",
+            names[i], a and a.subgroup.name or "nil", a and a.order or "nil",
+            names[i + 1], b and b.subgroup.name or "nil", b and b.order or "nil")
           return false
         end
       end
@@ -292,6 +296,14 @@ table.insert(cases, {
       if not (ae and ae.subgroup.name == "other") then sub_ok = false end
       assert_not_upgradable(spec.auto)
     end
+    local ptg_real_name = ctx.t1.source_pipe
+    local ptg_auto_name = shared.ptg_auto_name(ptg_real_name)
+    local ptg_auto_proto = prototypes.entity[ptg_auto_name]
+    if not (ptg_auto_proto and ptg_auto_proto.subgroup.name == "other"
+      and ptg_auto_proto.factoriopedia_alternative == prototypes.entity[ptg_real_name]) then
+      sub_ok = false
+    end
+    assert_not_upgradable(ptg_auto_name)
     for _, pcfg in ipairs(shared.PUMPS) do
       for _, v in ipairs(shared.flow_control_variants(pcfg)) do
         local vp = prototypes.entity[v.name]
@@ -365,8 +377,8 @@ table.insert(cases, {
 
     local ok = order_ok and sub_ok and up_ok and name_ok and decon_conn_ok and decon_cv_ok
     return ok, string.format(
-      "order=%s sub=%s up=%s name=%s decon_conn=%s decon_cv=%s",
-      tostring(order_ok), tostring(sub_ok), tostring(up_ok), tostring(name_ok),
+      "order=%s%s sub=%s up=%s name=%s decon_conn=%s decon_cv=%s",
+      tostring(order_ok), order_diag, tostring(sub_ok), tostring(up_ok), tostring(name_ok),
       tostring(decon_conn_ok), tostring(decon_cv_ok)
     )
   end,

@@ -112,6 +112,22 @@ table.insert(cases, {
       end
       local guides_iso = g_only_t1.valid and g_only_t2.valid and (not saw_t1) and saw_t2
 
+      player.cursor_stack.set_stack({ name = ctx.t1.source_pipe, count = 1 })
+      local held_ptg_t1 = guides.get_held_connector(player)
+      player.cursor_stack.clear()
+      local ptg_specs = held_ptg_t1 and guides.build_dummy_specs(surface, { x = 57.5, y = 0.5 }, held_ptg_t1, 16, nil) or {}
+      local saw_ptg_t1, saw_ptg_t2, ptg_ray_ok = false, false, true
+      for _, sp in ipairs(ptg_specs) do
+        if sp.name ~= shared.guide_ray_name(t1_id, sp.length) then
+          ptg_ray_ok = false
+        end
+        if math.abs(sp.position.y - 0.5) < 0.2 then
+          if math.abs(sp.position.x - 55.5) < 0.2 then saw_ptg_t1 = true end
+          if math.abs(sp.position.x - 58.5) < 0.2 then saw_ptg_t2 = true end
+        end
+      end
+      guides_iso = guides_iso and held_ptg_t1 ~= nil and saw_ptg_t1 and (not saw_ptg_t2) and ptg_ray_ok
+
       -- (e) Underground pumps and valves bridge across isolated pipe tiers, adapt to new connectors, and guide to all tiers
       local p_t1 = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 1), position = { 70.5, 3.5 }, direction = D.north, force = "player" })
       local p_t2 = surface.create_entity({ name = shared.entity_name(t2_id, "gtu", 4), position = { 70.5, -2.5 }, direction = D.north, force = "player" })

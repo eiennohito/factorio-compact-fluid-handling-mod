@@ -805,4 +805,23 @@ function M.is_flow_control_entity(name)
   return M.FLOW_CONTROL_SPEC[name] ~= nil
 end
 
+M.PTG_AUTO_PREFIX = "cfh-ptg-auto-"
+
+---@param ptg_name string
+---@return string
+function M.ptg_auto_name(ptg_name)
+  return M.PTG_AUTO_PREFIX .. ptg_name
+end
+
+---@param name? string
+---@return string?
+function M.ptg_real_name(name)
+  if type(name) ~= "string" then return nil end
+  local plen = #M.PTG_AUTO_PREFIX
+  if name:sub(1, plen) == M.PTG_AUTO_PREFIX then
+    return name:sub(plen + 1)
+  end
+  return nil
+end
+
 return M

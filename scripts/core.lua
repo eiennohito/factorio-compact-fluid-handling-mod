@@ -133,7 +133,7 @@ local function ensure_proto_cache()
   if not (prototypes and prototypes.entity) then return end
 
   for name, proto in pairs(prototypes.entity) do
-    if not shared.is_transient_entity(name) then
+    if not shared.is_transient_entity(name) and shared.ptg_real_name(name) == nil then
       local info = shared.parse_entity_name(name)
       if info and not info.is_preview then
         ALL_CFH_CONNECTOR_NAMES[#ALL_CFH_CONNECTOR_NAMES + 1] = name
@@ -4405,6 +4405,257 @@ function M.replace_flow_control_auto(entity, player, replaced_fc)
   return created, true
 end
 
+---@type table<string, CFH.UgPipeGuideInfo | false>
+local UG_PIPE_GUIDE_CACHE = {}
+
+---@param real_ptg_name? string
+---@return CFH.UgPipeGuideInfo?
+function M.get_ug_pipe_guide_info(real_ptg_name)
+  if type(real_ptg_name) ~= "string" then return nil end
+  local cached = UG_PIPE_GUIDE_CACHE[real_ptg_name]
+  if cached ~= nil then
+    return cached or nil
+  end
+  local proto = prototypes and prototypes.entity and prototypes.entity[real_ptg_name] or nil
+  if not (proto and proto.fluidbox_prototypes) then
+    UG_PIPE_GUIDE_CACHE[real_ptg_name] = false
+    return nil
+  end
+  local reach = 0
+  local category = nil
+  for _, fbp in ipairs(proto.fluidbox_prototypes) do
+    local pcs = fbp.pipe_connections
+    if pcs then
+      for _, pc in ipairs(pcs) do
+        if pc.connection_type == "underground" and not is_guide_category(pc.connection_category) then
+          local d = pc.max_underground_distance or 0
+          if d > reach then
+            reach = d
+          end
+          if not category then
+            local cats = extract_non_guide_categories(pc.connection_category)
+            category = cats[1] or "default"
+          end
+        end
+      end
+    end
+  end
+  if reach <= 0 then
+    UG_PIPE_GUIDE_CACHE[real_ptg_name] = false
+    return nil
+  end
+  category = category or "default"
+  local tier = nil
+  local guide_tier = nil
+  if shared.ISOLATE_PIPE_TIERS then
+    for _, t in ipairs(shared.TIERS) do
+      if shared.tier_connection_category(t.id) == category then
+        tier = t.id
+        guide_tier = t.id
+        break
+      end
+    end
+  else
+    tier = "__ug_pipe:" .. category
+    guide_tier = nil
+  end
+  local info = {
+    reach = reach,
+    category = category,
+    tier = tier,
+    guide_tier = guide_tier,
+  }
+  UG_PIPE_GUIDE_CACHE[real_ptg_name] = info
+  return info
+end
+
+---@param entity LuaEntity?
+---@param player? LuaPlayer
+---@return LuaEntity?, boolean
+function M.replace_ug_pipe_auto(entity, player)
+  if not (entity and entity.valid) then return nil, false end
+  local orig_name = M.effective_name(entity)
+  local real_name = shared.ptg_real_name(orig_name)
+  if not real_name or not (prototypes and prototypes.entity and prototypes.entity[real_name]) then
+    return entity, false
+  end
+  local surface = entity.surface
+  if not (surface and surface.valid) then return entity, false end
+
+  local pos = { x = entity.position.x, y = entity.position.y }
+  local dir = entity.direction
+  local old_mirror = entity.mirroring
+  local force = entity.force
+  local qual = entity.quality
+  local last_user = entity.last_user
+  local is_gh = M.is_ghost(entity)
+  local health_ratio = M.get_health_ratio(entity)
+
+  local real_player = as_real_player(player)
+  local undo_stack = real_player and real_player.undo_redo_stack or nil
+  local stale_action_idx = nil
+  local undo_idx = nil
+  if undo_stack and undo_stack.valid and undo_stack.get_undo_item_count() >= 1 then
+    local actions = undo_stack.get_undo_item(1)
+    if actions then
+      for i = #actions, 1, -1 do
+        local a = actions[i]
+        if a and a.type == "built-entity"
+          and (a.surface_index == nil or a.surface_index == surface.index)
+          and (a.target == nil or (a.target.name == orig_name
+            and a.target.position
+            and math.abs(a.target.position.x - pos.x) < 0.25
+            and math.abs(a.target.position.y - pos.y) < 0.25)) then
+          stale_action_idx = i
+          undo_idx = 1
+          break
+        end
+      end
+    end
+  end
+
+  local gh_player = real_player or as_real_player(last_user)
+
+  if is_gh then
+    entity.destroy()
+    local created = surface.create_entity({
+      name = "entity-ghost",
+      inner_name = real_name,
+      position = pos,
+      direction = dir,
+      force = force,
+      quality = qual,
+      player = (undo_idx ~= nil) and real_player or gh_player,
+      undo_index = undo_idx,
+      raise_built = false,
+      create_build_effect_smoke = false,
+    })
+    if not (created and created.valid) then
+      surface.create_entity({
+        name = "entity-ghost",
+        inner_name = orig_name,
+        position = pos,
+        direction = dir,
+        force = force,
+        quality = qual,
+        player = gh_player,
+        raise_built = false,
+        create_build_effect_smoke = false,
+      })
+      return nil, false
+    end
+    if old_mirror then
+      created.mirroring = old_mirror
+    end
+    if stale_action_idx and undo_stack and undo_stack.valid then
+      pcall(undo_stack.remove_undo_action, 1, stale_action_idx)
+    end
+    return created, true
+  end
+
+  local fluids = entity.get_fluid_contents()
+  local wires = nil
+  local wire_conns = entity.get_wire_connectors(false)
+  if wire_conns then
+    for cid, conn in pairs(wire_conns) do
+      if conn and conn.valid then
+        for _, wc in ipairs(conn.connections or {}) do
+          local tgt = wc.target
+          local owner = tgt and tgt.valid and tgt.owner
+          if owner and owner.valid then
+            wires = wires or {}
+            wires[#wires + 1] = {
+              cid = cid,
+              target_entity = owner,
+              target_cid = tgt.wire_connector_id,
+              origin = wc.origin,
+            }
+          end
+        end
+      end
+    end
+  end
+  local cb_snap = nil
+  local cb = entity.get_control_behavior()
+  if cb and cb.valid then
+    ---@cast cb LuaSingleFluidBoxControlBehavior
+    cb_snap = {
+      circuit_exclusive_mode_of_operation = cb.circuit_exclusive_mode_of_operation,
+      read_temperature = cb.read_temperature,
+      temperature_signal = cb.temperature_signal and util.table.deepcopy(cb.temperature_signal) or nil,
+    }
+  end
+
+  entity.destroy()
+
+  local created = surface.create_entity({
+    name = real_name,
+    position = pos,
+    direction = dir,
+    force = force,
+    quality = qual,
+    player = (undo_idx ~= nil) and real_player or gh_player,
+    undo_index = undo_idx,
+    create_build_effect_smoke = false,
+    raise_built = false,
+  })
+  if not (created and created.valid) then
+    if player and player.valid and not M.player_has_free_build(player) then
+      local proto = prototypes.entity[real_name]
+      local it = proto and proto.items_to_place_this and proto.items_to_place_this[1] or nil
+      if it and it.name then
+        M.adjust_player_item(player, it.name, it.count or 1, qual)
+      end
+    end
+    return nil, false
+  end
+  if stale_action_idx and undo_stack and undo_stack.valid then
+    pcall(undo_stack.remove_undo_action, 1, stale_action_idx)
+  end
+  local real_lu = as_real_player(last_user)
+  if real_lu then
+    created.last_user = real_lu
+  elseif real_player then
+    created.last_user = real_player
+  end
+  if old_mirror then
+    created.mirroring = old_mirror
+  end
+  for fname, famt in pairs(fluids or {}) do
+    if famt and famt > 0 then
+      created.insert_fluid({ name = fname, amount = famt })
+    end
+  end
+  M.set_health_ratio(created, health_ratio)
+  if cb_snap then
+    local ncb = created.get_or_create_control_behavior()
+    if ncb then
+      ---@cast ncb LuaSingleFluidBoxControlBehavior
+      if cb_snap.circuit_exclusive_mode_of_operation ~= nil then
+        ncb.circuit_exclusive_mode_of_operation = cb_snap.circuit_exclusive_mode_of_operation
+      end
+      if cb_snap.read_temperature ~= nil then
+        ncb.read_temperature = cb_snap.read_temperature
+      end
+      if cb_snap.temperature_signal ~= nil then
+        ncb.temperature_signal = util.table.deepcopy(cb_snap.temperature_signal)
+      end
+    end
+  end
+  if wires then
+    for _, w in ipairs(wires) do
+      if w.target_entity and w.target_entity.valid then
+        local dst_conn = created.get_wire_connector(w.cid, true)
+        local tgt_conn = w.target_entity.get_wire_connector(w.target_cid, false)
+        if dst_conn and dst_conn.valid and tgt_conn and tgt_conn.valid then
+          pcall(dst_conn.connect_to, tgt_conn, false, w.origin or defines.wire_origin.player)
+        end
+      end
+    end
+  end
+  return created, true
+end
+
 function M.cleanup_orphaned_auto_entities()
   if not game then return 0 end
   local auto_names = {}
@@ -4422,6 +4673,14 @@ function M.cleanup_orphaned_auto_entities()
   for auto_name, _ in pairs(shared.FLOW_CONTROL_AUTO_TO_REAL) do
     if prototypes.entity[auto_name] then
       table.insert(fc_auto_names, auto_name)
+    end
+  end
+  local ptg_auto_names = {}
+  if prototypes and prototypes.entity then
+    for ename, _ in pairs(prototypes.entity) do
+      if shared.ptg_real_name(ename) ~= nil then
+        table.insert(ptg_auto_names, ename)
+      end
     end
   end
 
@@ -4475,6 +4734,15 @@ function M.cleanup_orphaned_auto_entities()
               M.replace_flow_control_auto(ae, nil)
               removed = removed + 1
             end
+          end
+        end
+      end
+
+      if #ptg_auto_names > 0 then
+        for _, ae in ipairs(surf.find_entities_filtered({ name = ptg_auto_names })) do
+          if ae.valid and ae.type ~= "entity-ghost" then
+            M.replace_ug_pipe_auto(ae, nil)
+            removed = removed + 1
           end
         end
       end

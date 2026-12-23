@@ -820,4 +820,266 @@ do
   end
 end
 
+-- =========================================================================
+-- Vanilla / modded pipe-to-ground cursor proxies (`cfh-ptg-auto-*`)
+-- Redirects item.place_result to a hidden proxy whose underground ports use
+-- the matching `cfh-guide*` category so yellow/green guides appear toward
+-- nearby compatible CFH connectors and opposing underground pipes.
+-- =========================================================================
+
+do
+  local HAS_SE = (mods and mods["space-exploration"] ~= nil)
+  local hidden_prefix = (shared.PACK_CONFIG.defaults.guide_order_prefix == "cube") and "cube-" or ""
+
+  ---@param flags? string[]
+  ---@param flag string
+  ---@return boolean
+  local function has_flag(flags, flag)
+    if type(flags) ~= "table" then return false end
+    for i = 1, #flags do
+      if flags[i] == flag then
+        return true
+      end
+    end
+    return false
+  end
+
+  local cat_to_guide = {}
+  if shared.ISOLATE_PIPE_TIERS then
+    for _, tier in ipairs(shared.TIERS) do
+      local cat = shared.tier_connection_category(tier.id)
+      if not cat_to_guide[cat] then
+        cat_to_guide[cat] = {
+          guide_cat = shared.tier_guide_category(tier.id),
+          tier_id = tier.id,
+          max_reach = shared.tier_max_reach(tier.id),
+          source_pipe = tier.source_pipe,
+          volume = tier.volume,
+          order_base = tier.order or tier.id,
+        }
+      end
+    end
+  else
+    cat_to_guide["default"] = {
+      guide_cat = "cfh-guide",
+      tier_id = nil,
+      max_reach = shared.MAX_CFH_REACH,
+      source_pipe = "pipe-to-ground",
+      volume = 100,
+      order_base = shared.PACK_CONFIG.defaults.guide_order_prefix,
+    }
+  end
+
+  local ptg_items = {}
+  if data.raw.item and data.raw["pipe-to-ground"] then
+    for _, item in pairs(data.raw.item) do
+      if type(item) == "table"
+        and item.hidden ~= true
+        and (not has_flag(item.flags, "only-in-cursor"))
+        and type(item.place_result) == "string" then
+        local ptg_name = item.place_result
+        if not ptg_name:match("^cfh%-") then
+          local ptg = data.raw["pipe-to-ground"][ptg_name]
+          if ptg
+            and ptg.hidden ~= true
+            and ptg.minable
+            and (not has_flag(ptg.flags, "not-selectable-in-game"))
+            and (not has_flag(ptg.flags, "not-blueprintable")) then
+            local pcs = ptg.fluid_box and ptg.fluid_box.pipe_connections
+            if type(pcs) == "table" then
+              local ug_count = 0
+              local all_supported = true
+              for _, pc in ipairs(pcs) do
+                if pc.connection_type == "underground" then
+                  if (pc.max_underground_distance or 0) > 0 then
+                    ug_count = ug_count + 1
+                    local pcat = (type(pc.connection_category) == "string") and pc.connection_category or "default"
+                    if not cat_to_guide[pcat] then
+                      all_supported = false
+                      break
+                    end
+                  else
+                    all_supported = false
+                    break
+                  end
+                end
+              end
+              if ug_count > 0 and all_supported then
+                local bucket = ptg_items[ptg_name]
+                if not bucket then
+                  bucket = {}
+                  ptg_items[ptg_name] = bucket
+                end
+                table.insert(bucket, item)
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  local to_extend = {}
+  local needed_max_reach = {}
+  local guide_cat_info = {}
+  for _, ginfo in pairs(cat_to_guide) do
+    if not guide_cat_info[ginfo.guide_cat] then
+      guide_cat_info[ginfo.guide_cat] = ginfo
+    end
+  end
+
+  for ptg_name, items in pairs(ptg_items) do
+    local ptg = data.raw["pipe-to-ground"][ptg_name]
+    local primary_item = items[1]
+    for i = 1, #items do
+      if items[i].name == ptg_name then
+        primary_item = items[i]
+        break
+      end
+    end
+
+    -- Preserve entity placement and menu metadata before redirecting item.place_result
+    if ptg.placeable_by == nil then
+      if #items == 1 then
+        ptg.placeable_by = { item = items[1].name, count = 1 }
+      else
+        local pb = {}
+        for i = 1, #items do
+          table.insert(pb, { item = items[i].name, count = 1 })
+        end
+        ptg.placeable_by = pb
+      end
+    end
+    if ptg.subgroup == nil and primary_item.subgroup ~= nil then
+      ptg.subgroup = primary_item.subgroup
+    end
+    if ptg.order == nil and primary_item.order ~= nil then
+      ptg.order = "z-" .. primary_item.order
+    end
+
+    local auto_name = shared.ptg_auto_name(ptg_name)
+    local auto_ptg = util.table.deepcopy(ptg)
+    auto_ptg.name = auto_name
+    auto_ptg.localised_name = ptg.localised_name and util.table.deepcopy(ptg.localised_name) or { "entity-name." .. ptg_name }
+    auto_ptg.localised_description = ptg.localised_description and util.table.deepcopy(ptg.localised_description) or nil
+    auto_ptg.hidden = true
+    auto_ptg.hidden_in_factoriopedia = true
+    auto_ptg.factoriopedia_alternative = ptg_name
+    auto_ptg.deconstruction_alternative = ptg_name
+    auto_ptg.subgroup = "other"
+    auto_ptg.order = hidden_prefix .. "cfh-z-ptg-" .. ptg_name
+    auto_ptg.next_upgrade = nil
+    auto_ptg.heating_energy = nil
+    local auto_flags = ptg.flags and util.table.deepcopy(ptg.flags) or { "placeable-neutral", "player-creation" }
+    if not has_flag(auto_flags, "not-upgradable") then
+      table.insert(auto_flags, "not-upgradable")
+    end
+    auto_ptg.flags = auto_flags
+    auto_ptg.placeable_by = util.table.deepcopy(ptg.placeable_by)
+
+    for _, pc in ipairs(auto_ptg.fluid_box.pipe_connections) do
+      if pc.connection_type == "underground" then
+        local pcat = (type(pc.connection_category) == "string") and pc.connection_category or "default"
+        local ginfo = cat_to_guide[pcat]
+        pc.connection_category = ginfo.guide_cat
+        local dist = pc.max_underground_distance or 0
+        if dist > ginfo.max_reach then
+          local prev = needed_max_reach[ginfo.guide_cat] or ginfo.max_reach
+          if dist > prev then
+            needed_max_reach[ginfo.guide_cat] = dist
+          end
+        end
+      end
+    end
+
+    for i = 1, #items do
+      items[i].place_result = auto_name
+    end
+    table.insert(to_extend, auto_ptg)
+  end
+
+  local guide_prefix = shared.PACK_CONFIG.defaults.guide_order_prefix
+  local base_ptg_default = data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"]["pipe-to-ground"]
+  for gcat, needed in pairs(needed_max_reach) do
+    local ginfo = guide_cat_info[gcat]
+    local capped = math.min(needed, 255)
+    local src = (ginfo.source_pipe and data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][ginfo.source_pipe]) or base_ptg_default
+    if src and capped > ginfo.max_reach then
+      for d = ginfo.max_reach + 1, capped do
+        local gname = shared.ISOLATE_PIPE_TIERS and ginfo.tier_id
+          and (shared.MOD_PREFIX .. "guide-" .. ginfo.tier_id .. "-d" .. tostring(d))
+          or (shared.MOD_PREFIX .. "guide-d" .. tostring(d))
+        if not (data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][gname]) then
+          local guide = util.table.deepcopy(src)
+          guide.name = gname
+          guide.icons = util.table.deepcopy(src.icons)
+          guide.icon = src.icon
+          guide.icon_size = src.icon_size
+          guide.localised_name = { "entity-name.cfh-guide" }
+          guide.flags = {
+            "not-selectable-in-game",
+            "not-blueprintable",
+            "not-deconstructable",
+            "not-on-map",
+            "hide-alt-info",
+            "not-flammable",
+            "not-repairable",
+            "not-upgradable",
+            "not-in-kill-statistics",
+            "placeable-off-grid",
+          }
+          guide.hidden = true
+          guide.hidden_in_factoriopedia = true
+          guide.minable = nil
+          guide.placeable_by = nil
+          guide.next_upgrade = nil
+          guide.fast_replaceable_group = nil
+          guide.factoriopedia_alternative = nil
+          guide.deconstruction_alternative = nil
+          guide.subgroup = "other"
+          guide.corpse = nil
+          guide.dying_explosion = nil
+          guide.collision_box = { { -0.1, -0.1 }, { 0.1, 0.1 } }
+          guide.collision_mask = { layers = {} }
+          guide.selection_box = nil
+          guide.pictures = nil
+          guide.visualization = nil
+          guide.disabled_visualization = nil
+          guide.underground_sprite = nil
+          guide.frozen_patch = nil
+          guide.draw_fluid_icon_override = false
+          guide.circuit_connector = nil
+          guide.circuit_wire_max_distance = 0
+          guide.created_smoke = nil
+          guide.heating_energy = nil
+          if HAS_SE then
+            guide.se_allow_in_space = true
+          end
+          guide.fluid_box = {
+            volume = ginfo.volume or 100,
+            pipe_connections = {
+              {
+                connection_type = "underground",
+                direction = defines.direction.north,
+                position = { 0, 0 },
+                max_underground_distance = d,
+                hide_connection_info = true,
+                connection_category = gcat,
+              },
+            },
+          }
+          if guide_prefix then
+            guide.order = (ginfo.order_base or guide_prefix) .. "-z-guide-" .. tostring(d)
+          end
+          table.insert(to_extend, guide)
+        end
+      end
+    end
+  end
+
+  if #to_extend > 0 then
+    data:extend(to_extend)
+  end
+end
+
 compat.run_hook("on_data_final_fixes", { shared = shared, sprites = sprites })

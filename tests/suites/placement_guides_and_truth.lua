@@ -845,6 +845,222 @@ table.insert(cases, {
   end,
 })
 
+table.insert(cases, {
+  name = "vanilla_ug_pipe_guides_and_proxy_lifecycle",
+  description = "Holding vanilla/modded pipe-to-ground shows guides via cfh-ptg-auto-* proxy with no-hijack, non-Voronoi, fluid-skip, setting toggle, live C++ pairing, and replacement state preservation",
+  run = function(ctx)
+    local surface = ctx.surface
+    local player = ctx.player
+    local t1 = ctx.t1
+    local t1_id = ctx.t1_id
+    local FLUID_A = ctx.FLUID_A
+    local FLUID_B = ctx.FLUID_B
+
+    local ptg_name = t1.source_pipe
+    local auto_name = shared.ptg_auto_name(ptg_name)
+    local item_proto = prototypes.item[ptg_name]
+    local real_proto = prototypes.entity[ptg_name]
+    local auto_proto = prototypes.entity[auto_name]
+
+    -- 1. Prototype metadata checks
+    local auto_has_guide_cat = false
+    if auto_proto and auto_proto.fluidbox_prototypes then
+      for _, fbp in ipairs(auto_proto.fluidbox_prototypes) do
+        if fbp.pipe_connections then
+          for _, pc in ipairs(fbp.pipe_connections) do
+            if pc.connection_type == "underground" and pc.connection_category then
+              for _, cat in ipairs(pc.connection_category) do
+                if cat:match("^cfh%-guide") then
+                  auto_has_guide_cat = true
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+    local items_ok = real_proto and real_proto.items_to_place_this and (#real_proto.items_to_place_this > 0)
+    local proto_ok = item_proto and item_proto.place_result and (item_proto.place_result.name == auto_name)
+      and items_ok
+      and real_proto.subgroup ~= nil and real_proto.order ~= nil
+      and auto_proto ~= nil and auto_proto.hidden == true
+      and auto_proto.subgroup.name == "other"
+      and auto_proto.has_flag("not-upgradable")
+      and auto_has_guide_cat
+
+    -- 2. get_held_connector works for both real stack and cursor_ghost; emits guides for m0, m5, m8, ghost m0, opposing ptg
+    local inv = player.get_main_inventory()
+    inv.clear()
+    player.cursor_stack.set_stack({ name = ptg_name, count = 1 })
+    local held_stack = guides.get_held_connector(player)
+    player.cursor_stack.clear()
+    player.cursor_ghost = ptg_name
+    local held_ghost = guides.get_held_connector(player)
+    player.cursor_ghost = nil
+    local held_ok = held_stack ~= nil and held_stack.is_ug_pipe == true and held_stack.ug_pipe_name == ptg_name
+      and held_ghost ~= nil and held_ghost.is_ug_pipe == true and held_ghost.ug_pipe_name == ptg_name
+
+    local ptg_reach = held_stack and held_stack.reach or 10
+    local g_m0 = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 0), position = { 0.5, 0.5 }, direction = D.north, force = "player" })
+    local u_m0 = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 0), position = { 0.5, 20.5 }, direction = D.north, force = "player" })
+    local g_m5 = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 5), position = { 0.5, 40.5 }, direction = D.north, force = "player" })
+    local u_m5 = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 5), position = { 0.5, 60.5 }, direction = D.north, force = "player" })
+    local g_m8 = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 8), position = { 0.5, 80.5 }, direction = D.north, force = "player" })
+    local gh_m0 = surface.create_entity({ name = "entity-ghost", inner_name = shared.entity_name(t1_id, "gtu", 0), position = { 0.5, 100.5 }, direction = D.north, force = "player" })
+    local opp_ptg = surface.create_entity({ name = ptg_name, position = { 0.5, 120.5 }, direction = D.west, force = "player" })
+
+    local s_emit = held_stack and guides.build_dummy_specs(surface, { x = 0.5, y = 60.5 }, held_stack, 80, nil, nil, nil) or {}
+    local emit_ok = (ctx.specs_for(s_emit, g_m0.position)[D.east] == ptg_reach)
+      and (ctx.specs_for(s_emit, u_m0.position)[D.east] == ptg_reach)
+      and (ctx.specs_for(s_emit, g_m5.position)[D.east] == ptg_reach)
+      and (ctx.specs_for(s_emit, u_m5.position)[D.east] == ptg_reach)
+      and (ctx.specs_for(s_emit, g_m8.position)[D.east] == ptg_reach)
+      and (ctx.specs_for(s_emit, gh_m0.position)[D.east] == ptg_reach)
+      and (ctx.specs_for(s_emit, opp_ptg.position)[D.east] == ptg_reach)
+
+    -- 3. No hijacking parity: open ptg behind perpendicular utu-m5 passes straight through; m5 shadowed on far side, open on near side
+    local nh_ptg = surface.create_entity({ name = ptg_name, position = { 40.5, 0.5 }, direction = D.west, force = "player" })
+    local nh_m5 = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 5), position = { 43.5, 0.5 }, direction = D.north, force = "player" })
+    local s_nh = held_stack and guides.build_dummy_specs(surface, { x = 43.5, y = 0.5 }, held_stack, 20, nil, nil, nil) or {}
+    local d_nh_ptg = ctx.specs_for(s_nh, nh_ptg.position)
+    local d_nh_m5 = ctx.specs_for(s_nh, nh_m5.position)
+    local no_hijack_ok = (d_nh_ptg[D.east] == ptg_reach)
+      and (d_nh_m5[D.east] == nil)
+      and (d_nh_m5[D.west] == 2)
+
+    -- 4. Single-port non-Voronoi parity: opposing Fluid A m0 and Fluid B m0 both emit full unclipped rays toward middle
+    local nv_span = ptg_reach + 2
+    local nv_a = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 0), position = { 40.5, 20.5 }, direction = D.north, force = "player" })
+    local nv_b = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 0), position = { 40.5 + nv_span, 20.5 }, direction = D.north, force = "player" })
+    nv_a.add_fluid(1, { name = FLUID_A, amount = 50 })
+    nv_b.add_fluid(1, { name = FLUID_B, amount = 50 })
+    local s_nv = held_stack and guides.build_dummy_specs(surface, { x = 40.5 + math.floor(nv_span / 2), y = 20.5 }, held_stack, nv_span + 6, nil, nil, nil) or {}
+    local non_voronoi_ok = (ctx.specs_for(s_nv, nv_a.position)[D.east] == ptg_reach)
+      and (ctx.specs_for(s_nv, nv_b.position)[D.west] == ptg_reach)
+
+    -- 5. Preferred fluid skipping: Fluid A gtu-m0 skips Fluid B perpendicular utu-m5 and shadows it when active_fluid == FLUID_A
+    local pf_a = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 0), position = { 40.5, 40.5 }, direction = D.north, force = "player" })
+    local pf_b = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 5), position = { 43.5, 40.5 }, direction = D.north, force = "player" })
+    pf_a.add_fluid(1, { name = FLUID_A, amount = 50 })
+    pf_b.add_fluid(1, { name = FLUID_B, amount = 50 })
+    local s_pf = held_stack and guides.build_dummy_specs(surface, { x = 43.5, y = 40.5 }, held_stack, 20, nil, nil, FLUID_A) or {}
+    local d_pfa = ctx.specs_for(s_pf, pf_a.position)
+    local d_pfb = ctx.specs_for(s_pf, pf_b.position)
+    local pref_skip_ok = (d_pfa[D.east] == ptg_reach)
+      and (d_pfb[D.east] == nil)
+      and (d_pfb[D.west] == 2)
+
+    -- 6. Setting toggle: disabling autoconnect suppresses closed/perpendicular CFH guides, keeps open-port CFH & vanilla ptg
+    local open_cfh = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 2), position = { 40.5, 60.5 }, direction = D.north, force = "player" })
+    player.mod_settings["cfh-autoconnect-underground-pipes"] = { value = false }
+    player.cursor_ghost = ptg_name
+    local held_off = guides.get_held_connector(player)
+    player.cursor_ghost = nil
+    player.mod_settings["cfh-autoconnect-underground-pipes"] = nil
+    local s_off = held_off and guides.build_dummy_specs(surface, { x = 20.5, y = 60.5 }, held_off, 80, nil, nil, nil) or {}
+    local toggle_off_ok = held_off ~= nil and held_off.ug_pipe_autoconnect == false
+      and (ctx.specs_for(s_off, g_m0.position)[D.east] == nil)
+      and (ctx.specs_for(s_off, g_m5.position)[D.east] == nil)
+      and (ctx.specs_for(s_off, g_m8.position)[D.east] == nil)
+      and (ctx.specs_for(s_off, open_cfh.position)[D.east] == ptg_reach)
+      and (ctx.specs_for(s_off, opp_ptg.position)[D.east] == ptg_reach)
+
+    -- 7. Live C++ pairing: cfh-ptg-auto-<source_pipe> pairs with spawned cfh-guide-* dummy on closed gtu-m0
+    local pair_c = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 0), position = { 80.5, 0.5 }, direction = D.north, force = "player" })
+    local pair_specs = held_stack and guides.build_dummy_specs(surface, { x = 83.5, y = 0.5 }, held_stack, 16, nil, nil, nil) or {}
+    local spawned = guides.spawn_dummies(surface, pair_specs, "player")
+    local proxy_live = surface.create_entity({ name = auto_name, position = { 83.5, 0.5 }, direction = D.east, force = "player" })
+    local cpp_pair_ok = false
+    if proxy_live and proxy_live.valid then
+      local conns = proxy_live.get_fluid_box_pipe_connections(1)
+      if conns then
+        for _, c in ipairs(conns) do
+          local owner = c.target_owner or c.target
+          if c.connection_type == "underground" and owner and owner.valid
+            and owner.name:match("^cfh%-guide%-")
+            and math.abs(owner.position.x - pair_c.position.x) < 0.2
+            and math.abs(owner.position.y - pair_c.position.y) < 0.2 then
+            cpp_pair_ok = true
+            break
+          end
+        end
+      end
+      proxy_live.destroy()
+    end
+    for _, d in ipairs(spawned) do
+      if d and d.valid then d.destroy() end
+    end
+
+    -- 8. Replacement lifecycle (real + ghost) preserving fluid, health, quality, circuit wires/control behavior + autoconnect
+    local repl_target = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 0), position = { 80.5, 20.5 }, direction = D.north, force = "player" })
+    local repl_target_pos = { x = repl_target.position.x, y = repl_target.position.y }
+    local proxy_real = surface.create_entity({ name = auto_name, position = { 83.5, 20.5 }, direction = D.east, force = "player" })
+    local pole = surface.create_entity({ name = "small-electric-pole", position = { 83.5, 21.5 }, force = "player" })
+    proxy_real.insert_fluid({ name = FLUID_A, amount = 42 })
+    proxy_real.health = proxy_real.max_health * 0.5
+    local cb_set_ok = false
+    local wire_set_ok = false
+    local src_cb = proxy_real.get_or_create_control_behavior()
+    if src_cb then
+      ---@cast src_cb LuaSingleFluidBoxControlBehavior
+      src_cb.read_temperature = true
+      src_cb.temperature_signal = { type = "virtual", name = "signal-T" }
+      cb_set_ok = true
+    end
+    if pole and pole.valid then
+      local c1 = proxy_real.get_wire_connector(defines.wire_connector_id.circuit_red, true)
+      local c2 = pole.get_wire_connector(defines.wire_connector_id.circuit_red, true)
+      if c1 and c2 then
+        wire_set_ok = c1.connect_to(c2, false, defines.wire_origin.player)
+      end
+    end
+
+    local replaced_real, r_ok = core.replace_ug_pipe_auto(proxy_real, player)
+    local fluid_after = replaced_real and replaced_real.valid and replaced_real.get_fluid_count(FLUID_A) or 0
+    local ac_ok = false
+    if replaced_real and replaced_real.valid then
+      ac_ok = core.autoconnect_underground_pipe(replaced_real, player, nil, nil)
+    end
+    local repl_target_after = core.find_connector_at(surface, repl_target_pos)
+    local health_ok = replaced_real and replaced_real.valid and math.abs(replaced_real.health / replaced_real.max_health - 0.5) < 0.05
+    local cb_after_ok = not cb_set_ok
+    if cb_set_ok and replaced_real and replaced_real.valid then
+      local ncb = replaced_real.get_control_behavior()
+      if ncb and ncb.valid then
+        ---@cast ncb LuaSingleFluidBoxControlBehavior
+        cb_after_ok = (ncb.read_temperature == true)
+          and (ncb.temperature_signal ~= nil and ncb.temperature_signal.name == "signal-T")
+      end
+    end
+    local wire_after_ok = not wire_set_ok
+    if wire_set_ok and replaced_real and replaced_real.valid then
+      local rc = replaced_real.get_wire_connector(defines.wire_connector_id.circuit_red, false)
+      wire_after_ok = rc ~= nil and rc.connection_count >= 1
+    end
+
+    local proxy_gh = surface.create_entity({ name = "entity-ghost", inner_name = auto_name, position = { 83.5, 25.5 }, direction = D.east, force = "player" })
+    local replaced_gh, gh_ok = core.replace_ug_pipe_auto(proxy_gh, player)
+
+    local replace_ok = r_ok and replaced_real and replaced_real.valid and (replaced_real.name == ptg_name)
+      and (math.abs(fluid_after - 42) < 1)
+      and health_ok
+      and cb_after_ok
+      and wire_after_ok
+      and ac_ok and repl_target_after and (core.get_connector_world_mask(repl_target_after) == 2)
+      and gh_ok and replaced_gh and replaced_gh.valid and core.is_ghost(replaced_gh) and (replaced_gh.ghost_name == ptg_name)
+
+    local ok = proto_ok and held_ok and emit_ok and no_hijack_ok and non_voronoi_ok and pref_skip_ok and toggle_off_ok and cpp_pair_ok and replace_ok
+    return ok, string.format(
+      "proto=%s held=%s emit=%s nohij=%s nonvor=%s pref=%s off=%s cpp=%s repl=%s(fl=%s hp=%s cb=%s w=%s ac=%s gh=%s)",
+      tostring(proto_ok), tostring(held_ok), tostring(emit_ok), tostring(no_hijack_ok),
+      tostring(non_voronoi_ok), tostring(pref_skip_ok), tostring(toggle_off_ok),
+      tostring(cpp_pair_ok), tostring(replace_ok),
+      tostring(fluid_after), tostring(health_ok), tostring(cb_after_ok),
+      tostring(wire_after_ok), tostring(ac_ok), tostring(gh_ok)
+    )
+  end,
+})
+
 return {
   name = "placement_guides_and_truth",
   description = "Guide ray prototypes, dummy lifecycle/reuse, A/K-L-M/X shadowing, Voronoi clipping, and Guide Truth Contract",

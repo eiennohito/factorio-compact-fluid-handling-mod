@@ -416,14 +416,23 @@
 ---@field unit_number? uint
 ---@field target? LuaEntity
 
----@class CFH.HeldConnector
----@field tier string
----@field guide_tier? string
----@field kind CFH.ConnectorKind | CFH.FlowControlKind
+---@class CFH.UgPipeGuideInfo
 ---@field reach integer
 ---@field category string
+---@field tier? string
+---@field guide_tier? string
+
+---@class CFH.HeldConnector
+---@field tier? string
+---@field guide_tier? string
+---@field kind CFH.ConnectorKind | CFH.FlowControlKind | "ug_pipe"
+---@field reach integer
+---@field category? string
 ---@field cross_tier? boolean
 ---@field is_flow_control? boolean
+---@field is_ug_pipe? boolean
+---@field ug_pipe_autoconnect? boolean
+---@field ug_pipe_name? string
 ---@field parsed? CFH.ParsedItem
 ---@field fc? CFH.FlowControlItemSpec
 

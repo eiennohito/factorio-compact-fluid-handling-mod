@@ -335,12 +335,24 @@ function(event)
   local held_name = get_cursor_held_name(player)
   local held_cfh = held_name and shared.parse_item_name(held_name) or nil
   local held_fc = (not held_cfh) and held_name and shared.FLOW_CONTROL_ITEMS[held_name] or nil
-  if not held_cfh and not held_fc then
+  local held_ptg = false
+  if (not held_cfh) and (not held_fc) and held_name and prototypes and prototypes.item then
+    local ip = prototypes.item[held_name]
+    local pr = ip and ip.place_result or nil
+    if pr and shared.ptg_real_name(pr.name) ~= nil then
+      held_ptg = true
+    end
+  end
+  if not held_cfh and not held_fc and not held_ptg then
     return
   end
 
   storage.cursor_item_key = storage.cursor_item_key or {}
   storage.cursor_item_key[player.index] = get_cursor_identity_key(player)
+
+  if held_ptg then
+    return
+  end
 
   local px = event.position.x or event.position[1]
   local py = event.position.y or event.position[2]
@@ -439,6 +451,23 @@ function(event)
   end
 
   local ename = core.effective_name(entity)
+  if shared.ptg_real_name(ename) then
+    if player then
+      storage.replaced[player.index] = nil
+    end
+    local final_ent = core.replace_ug_pipe_auto(entity, player)
+    if not (final_ent and final_ent.valid) then
+      if player and player.valid and player.surface and player.surface.valid then
+        guides.schedule_refresh_on_surface(player.surface, nil)
+        ensure_guide_tick()
+        core.refresh_hover_lines_on_surface(player.surface)
+      end
+      return
+    end
+    entity = final_ent
+    ename = core.effective_name(entity)
+  end
+
   local fc = shared.FLOW_CONTROL_AUTO_TO_REAL[ename]
   if fc then
     if player then
@@ -600,6 +629,14 @@ local function handle_non_player_built(event)
   local entity = event.entity
   if not (entity and entity.valid) then return end
   local ename = core.effective_name(entity)
+  if shared.ptg_real_name(ename) then
+    local final_ent = core.replace_ug_pipe_auto(entity, nil)
+    if not (final_ent and final_ent.valid) then
+      return
+    end
+    entity = final_ent
+    ename = core.effective_name(entity)
+  end
   if shared.FLOW_CONTROL_AUTO_TO_REAL[ename] then
     local final_ent = core.replace_flow_control_auto(entity, nil)
     if final_ent and final_ent.valid then
@@ -994,6 +1031,16 @@ function(event)
   if player and player.valid then
     core.clear_hover_lines(player.index)
     guides.refresh_for_player(player)
+  end
+end)
+
+script.on_event(defines.events.on_runtime_mod_setting_changed, ---@param event EventData.on_runtime_mod_setting_changed
+function(event)
+  if event.setting == "cfh-autoconnect-underground-pipes" and event.player_index then
+    local player = game.get_player(event.player_index)
+    if player and player.valid then
+      guides.refresh_for_player(player)
+    end
   end
 end)
 

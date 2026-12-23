@@ -148,7 +148,44 @@ function M.get_held_connector(player)
     }
   end
 
+  local iproto = held_name and prototypes and prototypes.item and prototypes.item[held_name] or nil
+  local pr = iproto and iproto.place_result or nil
+  local real_ptg_name = pr and shared.ptg_real_name(pr.name) or nil
+  if real_ptg_name then
+    local ptg_info = core.get_ug_pipe_guide_info(real_ptg_name)
+    if ptg_info and ptg_info.reach and ptg_info.reach > 0 then
+      return {
+        tier = ptg_info.tier,
+        guide_tier = ptg_info.guide_tier,
+        kind = "ug_pipe",
+        reach = ptg_info.reach,
+        category = ptg_info.category,
+        is_ug_pipe = true,
+        ug_pipe_autoconnect = core.is_ug_pipe_autoconnect_enabled(player),
+        ug_pipe_name = real_ptg_name,
+        parsed = nil,
+      }
+    end
+  end
+
   return nil
+end
+
+---@param tier_id? string
+---@param dist? number
+---@return string
+local function resolve_guide_ray_name(tier_id, dist)
+  local d = math.max(1, math.floor(dist or 1))
+  local raw
+  if shared.ISOLATE_PIPE_TIERS and tier_id and shared.TIER_MAP[tier_id] then
+    raw = shared.MOD_PREFIX .. "guide-" .. tier_id .. "-d" .. tostring(d)
+  else
+    raw = shared.MOD_PREFIX .. "guide-d" .. tostring(d)
+  end
+  if prototypes and prototypes.entity and prototypes.entity[raw] then
+    return raw
+  end
+  return shared.guide_ray_name(tier_id, dist)
 end
 
 ---@param recent_set? table<string, integer>
@@ -232,7 +269,9 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
   end
 
   local is_flow_control = (held.is_flow_control == true)
-  local is_manual = (held.parsed ~= nil and held.parsed.is_auto == false)
+  local is_ug_pipe = (held.is_ug_pipe == true)
+  local is_ug_pipe_auto = is_ug_pipe and (held.ug_pipe_autoconnect == true)
+  local is_manual = (held.parsed ~= nil and held.parsed.is_auto == false) or (is_ug_pipe and not is_ug_pipe_auto)
   local cx = center_pos.x or center_pos[1]
   local cy = center_pos.y or center_pos[2]
   local h_reach = held.reach or 18
@@ -606,7 +645,54 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
     return false
   end
 
-  local function compute_ray_length_indexed(rec, dir, max_range)
+  local function is_ug_pipe_shadowed(rec, dir, self_pref, self_rank)
+    if h_reach <= 1 then
+      return false
+    end
+    local back_dir = OPP_DIR[dir]
+    local dir_bit = DIR_TO_BIT[dir]
+    local back_bit = DIR_TO_BIT[back_dir]
+    local sk = GRID_STEP[back_dir]
+    local k = rec.gk
+    local max_d = h_reach - 1
+    local has_prio_ctx = (recent_set ~= nil or active_fluid ~= nil)
+
+    for dist = 1, max_d do
+      k = k + sk
+      local cand = grid[k]
+      while cand do
+        local has_dir, has_back, c_reach
+        if cand.is_cfh then
+          local wm = cand.wmask
+          has_dir = band(wm, dir_bit) ~= 0
+          has_back = band(wm, back_bit) ~= 0
+          c_reach = cand.reach
+        else
+          local um = cand.ug_mask
+          has_dir = band(um, dir_bit) ~= 0
+          has_back = band(um, back_bit) ~= 0
+          c_reach = (cand.reach_by_dir and cand.reach_by_dir[dir]) or cand.reach
+        end
+        local mr = (c_reach < h_reach) and c_reach or h_reach
+        if has_dir then
+          return dist < mr
+        end
+        if cand.is_cfh and has_prio_ctx and dist < mr then
+          local _, c_pref = get_rec_fluid(cand)
+          if (c_pref > self_pref) or (c_pref == self_pref and cand.rank > self_rank) then
+            return true
+          end
+        end
+        if has_back then
+          return false
+        end
+        cand = cand.next_same_tile
+      end
+    end
+    return false
+  end
+
+  local function compute_ray_length_indexed(rec, dir, max_range, ug_open_port)
     local self_fluid, my_pref = get_rec_fluid(rec)
     local my_rank = rec.rank
     local opp_dir = OPP_DIR[dir]
@@ -614,10 +700,50 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
     local opp_bit = DIR_TO_BIT[opp_dir]
 
     local limit = max_range
-    local max_scan = is_manual and max_range or (max_range + h_reach)
-    local best_perp_pref, best_perp_rank = nil, nil
     local sk = GRID_STEP[dir]
     local k = rec.gk
+
+    if is_ug_pipe_auto then
+      for dist = 1, max_range do
+        if limit <= 0 then
+          break
+        end
+        k = k + sk
+        local cand = grid[k]
+        if cand then
+          local stop_scan = false
+          while cand do
+            local has_opp, has_same
+            if cand.is_cfh then
+              local wm = cand.wmask
+              has_opp = band(wm, opp_bit) ~= 0
+              has_same = band(wm, dir_bit) ~= 0
+            else
+              local um = cand.ug_mask
+              has_opp = band(um, opp_bit) ~= 0
+              has_same = band(um, dir_bit) ~= 0
+            end
+            if has_opp or has_same then
+              if dist - 1 < limit then limit = dist - 1 end
+              stop_scan = true
+            elseif (not ug_open_port) and cand.is_cfh then
+              local _, c_pref = get_rec_fluid(cand)
+              if not ((my_pref > c_pref) or (my_pref == c_pref and my_rank > cand.rank)) then
+                if dist - 1 < limit then limit = dist - 1 end
+              end
+            end
+            cand = cand.next_same_tile
+          end
+          if stop_scan then
+            break
+          end
+        end
+      end
+      return (limit > 0) and limit or 0
+    end
+
+    local max_scan = is_manual and max_range or (max_range + h_reach)
+    local best_perp_pref, best_perp_rank = nil, nil
 
     for dist = 1, max_scan do
       if limit <= 0 or dist > limit + h_reach then
@@ -697,7 +823,6 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
   end
 
   local passive_by_tile_dir = {}
-  local guide_ray_name = shared.guide_ray_name
   local held_guide_tier = (held.guide_tier ~= nil) and held.guide_tier or (((not is_flow_control) or (held_cat ~= nil)) and held.tier or nil)
   for vi = 1, view_n do
     local rec = view_recs[vi]
@@ -721,8 +846,20 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
           local opp_bit = DIR_TO_BIT[opp_dir]
           local is_connected = band(conn_mask, bit_val) ~= 0
           local allow_dir = false
+          local ug_open_port = false
 
-          if is_flow_control then
+          if is_ug_pipe_auto then
+            if band(rec_wm, bit_val) ~= 0 then
+              allow_dir = true
+              ug_open_port = true
+            elseif band(rec_wm, opp_bit) == 0 then
+              allow_dir = not is_ug_pipe_shadowed(rec, dir, self_pref, rec.rank)
+              ug_open_port = false
+            else
+              allow_dir = true
+              ug_open_port = false
+            end
+          elseif is_flow_control then
             if band(rec_wm, bit_val) ~= 0 then
               allow_dir = true
             end
@@ -762,10 +899,10 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
           end
 
           if allow_dir then
-            local ray_len = compute_ray_length_indexed(rec, dir, eff_range)
+            local ray_len = compute_ray_length_indexed(rec, dir, eff_range, ug_open_port)
             if ray_len > 0 then
               specs[#specs + 1] = {
-                name = guide_ray_name(held_guide_tier, ray_len),
+                name = resolve_guide_ray_name(held_guide_tier, ray_len),
                 position = rec.pos,
                 direction = dir,
                 mode = "active",
@@ -795,12 +932,13 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
           local dr = (rec.reach_by_dir and rec.reach_by_dir[dir]) or rec.reach
           local eff_range = (dr < h_reach) and dr or h_reach
           local is_connected = band(conn_mask, bit_val) ~= 0
-          local allow_dir = is_flow_control
+          local allow_dir = is_ug_pipe_auto
+            or is_flow_control
             or is_manual
             or (not is_connected)
             or ((active_fluid ~= nil or rec.rank > 0 or recent_set ~= nil) and is_rec_dir_split_eligible(rec, dir))
           if allow_dir then
-            local ray_len = compute_ray_length_indexed(rec, dir, eff_range)
+            local ray_len = compute_ray_length_indexed(rec, dir, eff_range, is_ug_pipe_auto)
             if ray_len > 0 then
               local self_fluid, self_pref = get_rec_fluid(rec)
               if not tbase then
@@ -830,7 +968,7 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
 
   for _, slot in pairs(passive_by_tile_dir) do
     specs[#specs + 1] = {
-      name = guide_ray_name(held_guide_tier, slot.length),
+      name = resolve_guide_ray_name(held_guide_tier, slot.length),
       position = slot.position,
       direction = slot.direction,
       mode = "passive",
@@ -881,9 +1019,15 @@ end
 ---@return string
 local function held_cache_key(held)
   if not held then return "nil" end
-  local is_man = (held.parsed ~= nil and held.parsed.is_auto == false) and "M" or "A"
-  local is_fc = held.is_flow_control and "F" or "C"
-  return tostring(held.tier) .. ":" .. tostring(held.kind) .. ":" .. tostring(held.reach) .. ":" .. is_fc .. ":" .. is_man
+  local mode
+  if held.is_ug_pipe then
+    mode = held.ug_pipe_autoconnect and "UA" or "UM"
+  elseif held.is_flow_control then
+    mode = "F"
+  else
+    mode = (held.parsed ~= nil and held.parsed.is_auto == false) and "CM" or "CA"
+  end
+  return tostring(held.tier) .. ":" .. tostring(held.category) .. ":" .. tostring(held.kind) .. ":" .. tostring(held.reach) .. ":" .. mode
 end
 
 ---@param player LuaPlayer?
