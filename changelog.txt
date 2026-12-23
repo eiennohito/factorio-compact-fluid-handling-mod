@@ -1,4 +1,11 @@
 ---------------------------------------------------------------------------------------------------
+Version: 1.0.2
+Date: 2026-12-23
+  Features:
+    - Added per-player setting (enabled by default) to trigger auto-connect when placing ordinary underground pipes (pipe-to-ground) facing existing connectors, respecting range, fluid compatibility, tier isolation, connector item costs, ghosts, and remote robot upgrades.
+  Graphics:
+    - Reduced Alt-mode fluid icon size and centered it cleanly inside the N/E/S/W chevrons across all Surface Connector orientations (North, East, South, West), Underground Connectors, pumps, and valves without overlapping chevrons.
+---------------------------------------------------------------------------------------------------
 Version: 1.0.1
 Date: 2026-12-21
   Features:
