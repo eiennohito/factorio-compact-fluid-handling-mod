@@ -1,4 +1,9 @@
 ---------------------------------------------------------------------------------------------------
+Version: 1.0.3
+Date: 2026-12-24
+  Bugfixes:
+    - Fixed a non-recoverable crash in on_configuration_changed (sync_all_overlays) when loading a save after updating the mod or changing mod configuration without Configurable Valves installed (Unknown entity name: cfh-ug-small-pump-1-cv).
+---------------------------------------------------------------------------------------------------
 Version: 1.0.2
 Date: 2026-12-23
   Features:
