@@ -456,7 +456,8 @@ function M.cancel_connector_upgrade(entity, player)
   return false
 end
 
-local MAX_FLUID_BFS_NODES = 128
+local MAX_FLUID_BFS_NODES = 64
+local MAX_FLUID_BFS_DEPTH = 32
 
 ---@param ent LuaEntity
 ---@param idx integer
@@ -586,24 +587,117 @@ end
 ---@param start_idx integer
 ---@param skip_start_direct? boolean
 ---@param start_dry_seg_id? uint
+---@param fluid_cache? CFH.FluidCache
 ---@return string?, boolean
-local function resolve_fluid_from_box(start_ent, start_idx, skip_start_direct, start_dry_seg_id)
+local function resolve_fluid_from_box(start_ent, start_idx, skip_start_direct, start_dry_seg_id, fluid_cache)
   if not skip_start_direct then
     local direct = read_direct_fluid(start_ent, start_idx)
     if direct then return direct, false end
   end
 
-  local visited = {}
-  local queue = { { ent = start_ent, idx = start_idx } }
-  local head = 1
-  visited[fluid_node_key(start_ent, start_idx)] = true
+  local graph = nil
+  if fluid_cache then
+    graph = fluid_cache.graph
+    if not graph then
+      graph = {}
+      fluid_cache.graph = graph
+    end
+  end
+
+  local function get_node(e, i)
+    if not graph then
+      return { e = e, i = i }
+    end
+    local key = fluid_node_key(e, i)
+    local node = graph[key]
+    if not node then
+      node = { e = e, i = i }
+      graph[key] = node
+    end
+    return node
+  end
+
   local has_dry_seg = (start_dry_seg_id ~= nil)
   local exhausted = false
+
+  if graph then
+    local root = get_node(start_ent, start_idx)
+    local visited = { [root] = true }
+    local queue = { { node = root, depth = 0 } }
+    local head = 1
+
+    while head <= #queue do
+      local cur = queue[head]
+      head = head + 1
+      local node = cur.node
+      local next_depth = cur.depth + 1
+      local nbrs = node.list
+      if not nbrs then
+        nbrs = {}
+        local ce = node.e
+        if ce and ce.valid and node.i then
+          local raw = ce.get_fluid_box_neighbours(node.i)
+          if raw then
+            for ri = 1, #raw do
+              local nb = raw[ri]
+              if nb.entity and nb.entity.valid and nb.index then
+                nbrs[#nbrs + 1] = get_node(nb.entity, nb.index)
+              end
+            end
+          end
+        end
+        node.list = nbrs
+      end
+
+      for i = 1, #nbrs do
+        local m = nbrs[i]
+        if not visited[m] then
+          visited[m] = true
+          if m.seg == nil then
+            local me = m.e
+            if me and me.valid then
+              local mt = me.type
+              if (mt == "pipe" or mt == "pipe-to-ground" or mt == "storage-tank") and me.has_fluid_segment(m.i) then
+                m.seg = me.get_fluid_segment_id(m.i) or false
+              else
+                m.seg = false
+              end
+            else
+              m.seg = false
+            end
+          end
+          local same_dry_seg = has_dry_seg and m.seg == start_dry_seg_id
+          if not same_dry_seg then
+            if m.direct == nil then
+              m.direct = read_direct_fluid(m.e, m.i) or false
+            end
+            if m.direct then
+              return m.direct --[[@as string]], false
+            end
+          end
+          if next_depth > MAX_FLUID_BFS_DEPTH then
+            exhausted = true
+          elseif #queue < MAX_FLUID_BFS_NODES then
+            queue[#queue + 1] = { node = m, depth = next_depth }
+          else
+            exhausted = true
+          end
+        end
+      end
+    end
+    return nil, exhausted
+  end
+
+  local visited = {}
+  local queue = { { ent = start_ent, idx = start_idx, depth = 0 } }
+  local head = 1
+  visited[fluid_node_key(start_ent, start_idx)] = true
 
   while head <= #queue and head <= MAX_FLUID_BFS_NODES do
     local cur = queue[head]
     head = head + 1
     local ce = cur.ent
+    local next_depth = cur.depth + 1
     if ce and ce.valid and cur.idx then
       local nbrs = ce.get_fluid_box_neighbours(cur.idx)
       if nbrs then
@@ -624,8 +718,10 @@ local function resolve_fluid_from_box(start_ent, start_idx, skip_start_direct, s
                 local fn = read_direct_fluid(ne, nidx)
                 if fn then return fn, false end
               end
-              if #queue < MAX_FLUID_BFS_NODES then
-                queue[#queue + 1] = { ent = ne, idx = nidx }
+              if next_depth > MAX_FLUID_BFS_DEPTH then
+                exhausted = true
+              elseif #queue < MAX_FLUID_BFS_NODES then
+                queue[#queue + 1] = { ent = ne, idx = nidx, depth = next_depth }
               else
                 exhausted = true
               end
@@ -708,7 +804,7 @@ function M.get_entity_fluid_id(entity, skip_ghost_scan, fluid_cache)
     end
     local exhausted = false
     if not fn then
-      fn, exhausted = resolve_fluid_from_box(entity, 1, true, seg_id)
+      fn, exhausted = resolve_fluid_from_box(entity, 1, true, seg_id, fluid_cache)
     end
     if fn then
       if uid and fluid_cache then fluid_cache.by_uid[uid] = fn end
@@ -745,7 +841,7 @@ function M.get_entity_fluid_id(entity, skip_ghost_scan, fluid_cache)
     if seg_id and fluid_cache and fluid_cache.by_seg[seg_id] ~= nil then
       fn = fluid_cache.by_seg[seg_id] or nil
     else
-      fn, ex = resolve_fluid_from_box(entity, i, true, seg_id)
+      fn, ex = resolve_fluid_from_box(entity, i, true, seg_id, fluid_cache)
       if ex then
         any_exhausted = true
       end

@@ -36,6 +36,8 @@ local GRID_STEP = {
   [D.south] = GRID_STRIDE,
   [D.west]  = -1,
 }
+local DIR_DX = { [D.north] = 0, [D.east] = 1, [D.south] = 0, [D.west] = -1 }
+local DIR_DY = { [D.north] = -1, [D.east] = 0, [D.south] = 1, [D.west] = 0 }
 
 M.DEFAULT_SEARCH_RADIUS = 32
 
@@ -358,27 +360,47 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
   local view_max_ty = floor(view_max_y)
 
   local grid = {}
-  local blocked_tiles = nil
   local ug_layers = held.ug_collision_layers
+  local has_any_blocked_tile = false
+  local tile_blocked_by_key = nil
+  local tile_name_blocked = nil
   if ug_layers and #ug_layers > 0 then
-    local function add_blocked_tiles(area)
-      local tiles = surface.find_tiles_filtered({ area = area, collision_mask = ug_layers })
-      if tiles and #tiles > 0 then
-        blocked_tiles = blocked_tiles or {}
-        for ti = 1, #tiles do
-          local tp = tiles[ti].position
-          blocked_tiles[tp.y * GRID_STRIDE + (tp.x + GRID_TX_OFF)] = true
-        end
-      end
-    end
     if axis_filter then
       local ftx = axis_filter.tx
       local fty = axis_filter.ty
-      add_blocked_tiles({ { cx - extent, fty + 0.01 }, { cx + extent, fty + 0.99 } })
-      add_blocked_tiles({ { ftx + 0.01, cy - extent }, { ftx + 0.99, cy + extent } })
+      has_any_blocked_tile = (surface.count_tiles_filtered({ area = { { cx - extent, fty + 0.01 }, { cx + extent, fty + 0.99 } }, collision_mask = ug_layers, limit = 1 }) > 0)
+        or (surface.count_tiles_filtered({ area = { { ftx + 0.01, cy - extent }, { ftx + 0.99, cy + extent } }, collision_mask = ug_layers, limit = 1 }) > 0)
     else
-      add_blocked_tiles({ { cx - extent, cy - extent }, { cx + extent, cy + extent } })
+      has_any_blocked_tile = (surface.count_tiles_filtered({ area = { { cx - extent, cy - extent }, { cx + extent, cy + extent } }, collision_mask = ug_layers, limit = 1 }) > 0)
     end
+    if has_any_blocked_tile then
+      tile_blocked_by_key = {}
+      tile_name_blocked = {}
+    end
+  end
+  local function is_tile_blocked(tx, ty, k)
+    if not (has_any_blocked_tile and tile_blocked_by_key and tile_name_blocked and ug_layers) then return false end
+    local cached = tile_blocked_by_key[k]
+    if cached ~= nil then return cached end
+    local tile = surface.get_tile(tx, ty)
+    local tname = tile and tile.valid and tile.name or nil
+    if not tname then
+      tile_blocked_by_key[k] = false
+      return false
+    end
+    local nb = tile_name_blocked[tname]
+    if nb == nil then
+      nb = false
+      for li = 1, #ug_layers do
+        if tile.collides_with(ug_layers[li]) then
+          nb = true
+          break
+        end
+      end
+      tile_name_blocked[tname] = nb
+    end
+    tile_blocked_by_key[k] = nb
+    return nb
   end
   local view_recs = {}
   local view_n = 0
@@ -566,10 +588,16 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
     local opp_bit = DIR_TO_BIT[opp_dir]
     local dir_bit = DIR_TO_BIT[dir]
     local sk = GRID_STEP[dir]
+    local dx = DIR_DX[dir]
+    local dy = DIR_DY[dir]
+    local tx = rec.tx
+    local ty = rec.ty
     local k = rec.gk
     for dist = 1, max_dist do
       k = k + sk
-      if blocked_tiles and blocked_tiles[k] then
+      tx = tx + dx
+      ty = ty + dy
+      if has_any_blocked_tile and is_tile_blocked(tx, ty, k) then
         return nil
       end
       local cand = grid[k]
@@ -600,8 +628,14 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
   end
 
   local function is_rec_dir_split_eligible(rec, dir)
+    if rec.rank > 0 then
+      return true
+    end
+    if (not has_recent) and active_fluid == nil then
+      return false
+    end
     local r_fluid = get_rec_fluid(rec)
-    if rec.rank > 0 or (active_fluid ~= nil and r_fluid == active_fluid) then
+    if active_fluid ~= nil and r_fluid == active_fluid then
       return true
     end
     if (not has_recent) and (r_fluid ~= nil) then
@@ -620,7 +654,7 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
     return false
   end
 
-  local function is_shadowed_indexed(rec, dir, self_pref, self_rank)
+  local function is_shadowed_indexed(rec, dir, self_rank)
     if ((not recent_set) and (not active_fluid)) or h_reach <= 1 then
       return false
     end
@@ -628,12 +662,19 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
     local dir_bit = DIR_TO_BIT[dir]
     local back_bit = DIR_TO_BIT[back_dir]
     local sk = GRID_STEP[back_dir]
+    local dx = DIR_DX[back_dir]
+    local dy = DIR_DY[back_dir]
+    local tx = rec.tx
+    local ty = rec.ty
     local k = rec.gk
     local max_d = h_reach - 1
+    local self_pref = nil
 
     for dist = 1, max_d do
       k = k + sk
-      if blocked_tiles and blocked_tiles[k] then
+      tx = tx + dx
+      ty = ty + dy
+      if has_any_blocked_tile and is_tile_blocked(tx, ty, k) then
         return false
       end
       local cand = grid[k]
@@ -643,11 +684,17 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
           local blocks_axis = band(wm, bor(back_bit, dir_bit)) ~= 0
           local mr = cand.reach
           if h_reach < mr then mr = h_reach end
-          if dist < mr and (self_pref < 2 or cand.rank > self_rank) then
-            local _, c_pref = get_rec_fluid(cand)
-            if (c_pref > self_pref) or (c_pref == self_pref and cand.rank > self_rank) then
-              if (band(get_rec_conn_mask(cand), dir_bit) == 0) or is_rec_dir_split_eligible(cand, dir) then
-                return true
+          if dist < mr then
+            if self_pref == nil then
+              local _
+              _, self_pref = get_rec_fluid(rec)
+            end
+            if self_pref < 2 or cand.rank > self_rank then
+              local _, c_pref = get_rec_fluid(cand)
+              if (c_pref > self_pref) or (c_pref == self_pref and cand.rank > self_rank) then
+                if (band(get_rec_conn_mask(cand), dir_bit) == 0) or is_rec_dir_split_eligible(cand, dir) then
+                  return true
+                end
               end
             end
           end
@@ -659,11 +706,17 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
           if band(um, bor(dir_bit, back_bit)) ~= 0 then
             local c_reach = (cand.reach_by_dir and cand.reach_by_dir[dir]) or cand.reach
             local mr = (c_reach < h_reach) and c_reach or h_reach
-            if band(um, dir_bit) ~= 0 and dist < mr and (self_pref < 2 or cand.rank > self_rank) then
-              local _, c_pref = get_rec_fluid(cand)
-              if (c_pref > self_pref) or (c_pref == self_pref and cand.rank > self_rank) then
-                if (band(get_rec_conn_mask(cand), dir_bit) == 0) or is_rec_dir_split_eligible(cand, dir) then
-                  return true
+            if band(um, dir_bit) ~= 0 and dist < mr then
+              if self_pref == nil then
+                local _
+                _, self_pref = get_rec_fluid(rec)
+              end
+              if self_pref < 2 or cand.rank > self_rank then
+                local _, c_pref = get_rec_fluid(cand)
+                if (c_pref > self_pref) or (c_pref == self_pref and cand.rank > self_rank) then
+                  if (band(get_rec_conn_mask(cand), dir_bit) == 0) or is_rec_dir_split_eligible(cand, dir) then
+                    return true
+                  end
                 end
               end
             end
@@ -676,7 +729,7 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
     return false
   end
 
-  local function is_ug_pipe_shadowed(rec, dir, self_pref, self_rank)
+  local function is_ug_pipe_shadowed(rec, dir, self_rank)
     if h_reach <= 1 then
       return false
     end
@@ -684,13 +737,20 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
     local dir_bit = DIR_TO_BIT[dir]
     local back_bit = DIR_TO_BIT[back_dir]
     local sk = GRID_STEP[back_dir]
+    local dx = DIR_DX[back_dir]
+    local dy = DIR_DY[back_dir]
+    local tx = rec.tx
+    local ty = rec.ty
     local k = rec.gk
     local max_d = h_reach - 1
     local has_prio_ctx = (recent_set ~= nil or active_fluid ~= nil)
+    local self_pref = nil
 
     for dist = 1, max_d do
       k = k + sk
-      if blocked_tiles and blocked_tiles[k] then
+      tx = tx + dx
+      ty = ty + dy
+      if has_any_blocked_tile and is_tile_blocked(tx, ty, k) then
         return false
       end
       local cand = grid[k]
@@ -712,6 +772,10 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
           return dist < mr
         end
         if cand.is_cfh and has_prio_ctx and dist < mr then
+          if self_pref == nil then
+            local _
+            _, self_pref = get_rec_fluid(rec)
+          end
           local _, c_pref = get_rec_fluid(cand)
           if (c_pref > self_pref) or (c_pref == self_pref and cand.rank > self_rank) then
             return true
@@ -727,7 +791,14 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
   end
 
   local function compute_ray_length_indexed(rec, dir, max_range, ug_open_port)
-    local self_fluid, my_pref = get_rec_fluid(rec)
+    local fluid_loaded = false
+    local self_fluid, my_pref = nil, 1
+    local function ensure_self_fluid()
+      if not fluid_loaded then
+        self_fluid, my_pref = get_rec_fluid(rec)
+        fluid_loaded = true
+      end
+    end
     local my_rank = rec.rank
     local opp_dir = OPP_DIR[dir]
     local dir_bit = DIR_TO_BIT[dir]
@@ -735,6 +806,10 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
 
     local limit = max_range
     local sk = GRID_STEP[dir]
+    local dx = DIR_DX[dir]
+    local dy = DIR_DY[dir]
+    local tx = rec.tx
+    local ty = rec.ty
     local k = rec.gk
 
     if is_ug_pipe_auto then
@@ -743,7 +818,9 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
           break
         end
         k = k + sk
-        if blocked_tiles and blocked_tiles[k] then
+        tx = tx + dx
+        ty = ty + dy
+        if has_any_blocked_tile and is_tile_blocked(tx, ty, k) then
           if dist - 1 < limit then limit = dist - 1 end
           break
         end
@@ -765,6 +842,7 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
               if dist - 1 < limit then limit = dist - 1 end
               stop_scan = true
             elseif (not ug_open_port) and cand.is_cfh then
+              ensure_self_fluid()
               local _, c_pref = get_rec_fluid(cand)
               if not ((my_pref > c_pref) or (my_pref == c_pref and my_rank > cand.rank)) then
                 if dist - 1 < limit then limit = dist - 1 end
@@ -788,7 +866,9 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
         break
       end
       k = k + sk
-      if blocked_tiles and blocked_tiles[k] then
+      tx = tx + dx
+      ty = ty + dy
+      if has_any_blocked_tile and is_tile_blocked(tx, ty, k) then
         if dist - 1 < limit then limit = dist - 1 end
         break
       end
@@ -808,6 +888,7 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
             end
 
             if not is_manual then
+              ensure_self_fluid()
               if (not blocks_axis) or (self_fluid ~= nil) then
                 local c_fluid, c_pref = get_rec_fluid(cand)
                 local has_conflict = (self_fluid ~= nil and c_fluid ~= nil and self_fluid ~= c_fluid)
@@ -839,15 +920,18 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
             if has_opp or has_same then
               if dist - 1 < limit then limit = dist - 1 end
               stop_scan = true
-              if has_opp and (not is_manual) and (self_fluid ~= nil) then
-                local c_fluid, c_pref = get_rec_fluid(cand)
-                if c_fluid ~= nil and self_fluid ~= c_fluid then
-                  local c_reach = (cand.reach_by_dir and cand.reach_by_dir[opp_dir]) or cand.reach
-                  local is_blocked_midspan = (not is_flow_control)
-                    and (band(get_rec_conn_mask(cand), opp_bit) ~= 0)
-                    and (not is_rec_dir_split_eligible(cand, opp_dir))
-                  if not is_blocked_midspan then
-                    limit = resolve_conflict_clip_limit(limit, dir, opp_dir, self_fluid, my_pref, my_rank, h_reach, dist, c_fluid, c_pref, cand.rank, c_reach, best_perp_pref, best_perp_rank)
+              if has_opp and (not is_manual) then
+                ensure_self_fluid()
+                if self_fluid ~= nil then
+                  local c_fluid, c_pref = get_rec_fluid(cand)
+                  if c_fluid ~= nil and self_fluid ~= c_fluid then
+                    local c_reach = (cand.reach_by_dir and cand.reach_by_dir[opp_dir]) or cand.reach
+                    local is_blocked_midspan = (not is_flow_control)
+                      and (band(get_rec_conn_mask(cand), opp_bit) ~= 0)
+                      and (not is_rec_dir_split_eligible(cand, opp_dir))
+                    if not is_blocked_midspan then
+                      limit = resolve_conflict_clip_limit(limit, dir, opp_dir, self_fluid, my_pref, my_rank, h_reach, dist, c_fluid, c_pref, cand.rank, c_reach, best_perp_pref, best_perp_rank)
+                    end
                   end
                 end
               end
@@ -871,7 +955,6 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
     local conn_mask = get_rec_conn_mask(rec)
 
     if rec.is_cfh then
-      local self_fluid, self_pref = get_rec_fluid(rec)
       local eff_range = (rec.reach < h_reach) and rec.reach or h_reach
       local rec_wm = rec.wmask
       for di = 1, 4 do
@@ -895,7 +978,7 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
               allow_dir = true
               ug_open_port = true
             elseif band(rec_wm, opp_bit) == 0 then
-              allow_dir = not is_ug_pipe_shadowed(rec, dir, self_pref, rec.rank)
+              allow_dir = not is_ug_pipe_shadowed(rec, dir, rec.rank)
               ug_open_port = false
             else
               allow_dir = true
@@ -920,15 +1003,15 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
               if dir_is_x then
                 sh = rec.perp_sh_x
                 if sh == nil then
-                  sh = is_shadowed_indexed(rec, D.east, self_pref, rec.rank)
-                    or is_shadowed_indexed(rec, D.west, self_pref, rec.rank)
+                  sh = is_shadowed_indexed(rec, D.east, rec.rank)
+                    or is_shadowed_indexed(rec, D.west, rec.rank)
                   rec.perp_sh_x = sh
                 end
               else
                 sh = rec.perp_sh_y
                 if sh == nil then
-                  sh = is_shadowed_indexed(rec, D.north, self_pref, rec.rank)
-                    or is_shadowed_indexed(rec, D.south, self_pref, rec.rank)
+                  sh = is_shadowed_indexed(rec, D.north, rec.rank)
+                    or is_shadowed_indexed(rec, D.south, rec.rank)
                   rec.perp_sh_y = sh
                 end
               end
@@ -950,8 +1033,6 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
                 mode = "active",
                 world_mask = bit_val,
                 length = ray_len,
-                fluid_id = self_fluid,
-                pref_score = self_pref,
                 recent_rank = rec.rank,
               }
             end
@@ -982,7 +1063,6 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
           if allow_dir then
             local ray_len = compute_ray_length_indexed(rec, dir, eff_range, is_ug_pipe_auto)
             if ray_len > 0 then
-              local self_fluid, self_pref = get_rec_fluid(rec)
               if not tbase then
                 tbase = tostring(floor(rec.pos.x * 2)) .. ":" .. tostring(floor(rec.pos.y * 2))
               end
@@ -994,8 +1074,6 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
                   direction = dir,
                   world_mask = bit_val,
                   length = ray_len,
-                  fluid_id = self_fluid,
-                  pref_score = self_pref,
                   recent_rank = rec.rank,
                 }
               elseif ray_len > slot.length then
@@ -1016,8 +1094,6 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
       mode = "passive",
       world_mask = slot.world_mask,
       length = slot.length,
-      fluid_id = slot.fluid_id,
-      pref_score = slot.pref_score,
       recent_rank = slot.recent_rank,
     }
   end

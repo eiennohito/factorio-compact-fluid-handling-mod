@@ -330,6 +330,7 @@
 ---@field by_seg table<uint, string | false>
 ---@field planned_by_uid? table<uint, string | false>
 ---@field planned_visiting? table<uint, boolean>
+---@field graph? table<string | integer, table>
 
 ---@class CFH.WireSnapshotEntry
 ---@field cid defines.wire_connector_id
