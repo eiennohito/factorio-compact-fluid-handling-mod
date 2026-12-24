@@ -337,6 +337,27 @@
 ---@field target_cid defines.wire_connector_id
 ---@field origin defines.wire_origin
 
+---@class CFH.FluidSnapshotPeer
+---@field entity LuaEntity
+---@field index integer
+
+---@class CFH.FluidSnapshotEntry
+---@field index integer
+---@field name string
+---@field amount number
+---@field temperature? number
+---@field seg_before_amount? number
+---@field peers? CFH.FluidSnapshotPeer[]
+
+---@class CFH.SingleFluidBoxCBSnapshot
+---@field circuit_exclusive_mode_of_operation? defines.control_behavior.single_fluid_box.exclusive_mode
+---@field read_temperature? boolean
+---@field temperature_signal? SignalID
+
+---@class CFH.WireAndCBSnapshot
+---@field wires? CFH.WireSnapshotEntry[]
+---@field cb? CFH.SingleFluidBoxCBSnapshot
+
 ---@class CFH.PumpStateSnapshot
 ---@field has_cb? boolean
 ---@field fluid_filter? string

@@ -761,6 +761,49 @@ table.insert(cases, {
   end,
 })
 
+table.insert(cases, {
+  name = "flow_control_replacement_preserves_fluid_temperature",
+  description = "Pump CV toggle and flow-control auto replacement preserve fluid temperature",
+  run = function(ctx)
+    local hot_fluid, hot_temp = nil, nil
+    if prototypes.fluid["steam"] and prototypes.fluid["steam"].max_temperature >= 500 then
+      hot_fluid, hot_temp = "steam", 500
+    else
+      for fname, fp in pairs(prototypes.fluid) do
+        if fp.max_temperature > fp.default_temperature + 10 then
+          hot_fluid = fname
+          hot_temp = math.min(fp.max_temperature, fp.default_temperature + 200)
+          break
+        end
+      end
+    end
+    if not hot_fluid then
+      return true, "skipped (no heated fluid)"
+    end
+
+    local surface = ctx.surface
+    local player = ctx.player
+
+    local auto_ok = true
+    local p_auto = surface.create_entity({ name = "cfh-ug-small-pump-1-auto", position = { 0.5, 0.5 }, direction = D.north, force = "player" })
+    p_auto.add_fluid(1, { name = hot_fluid, amount = 50, temperature = hot_temp })
+    local p_real = core.replace_flow_control_auto(p_auto, player)
+    local af = p_real and p_real.valid and p_real.get_fluid(1)
+    auto_ok = (af ~= nil and af.name == hot_fluid and af.temperature ~= nil and math.abs(af.temperature - hot_temp) < 0.5) == true
+
+    local cv_ok = true
+    if script.active_mods["configurable-valves"] then
+      local p = surface.create_entity({ name = "cfh-ug-small-pump-1", position = { 4.5, 0.5 }, direction = D.north, force = "player" })
+      p.add_fluid(1, { name = hot_fluid, amount = 50, temperature = hot_temp })
+      local q = core.toggle_pump_cv_mode(p, player)
+      local qf = q and q.valid and q.get_fluid(1)
+      cv_ok = (qf ~= nil and qf.name == hot_fluid and qf.temperature ~= nil and math.abs(qf.temperature - hot_temp) < 0.5) == true
+    end
+
+    return (auto_ok and cv_ok), string.format("auto=%s cv=%s fluid=%s@%.0f", tostring(auto_ok), tostring(cv_ok), hot_fluid, hot_temp)
+  end,
+})
+
 return {
   name = "flow_control_pumps_and_valves",
   description = "Underground valve & small pump behavior, CV cycling/gauges/paste, proxies, and hover lines",

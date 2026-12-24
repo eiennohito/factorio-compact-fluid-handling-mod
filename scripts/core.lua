@@ -5,6 +5,7 @@
 local util = require("util")
 local shared = require("shared")
 local inv = require("scripts.inventory")
+local state_snapshot = require("scripts.state_snapshot")
 
 local M = {}
 
@@ -2309,15 +2310,19 @@ function M.replace_connector(entity, tier_id, kind, target_world_mask, desired_s
   local old_mirror = entity.mirroring
   local old_qual = entity.quality
 
-  -- Only bridge through utu-auto when replacing a real (non-auto, non-preview) connector
-  -- whose ports/direction actually changed, so stale links detach cleanly while pure GTU `-d`
-  -- icon-offset swaps preserve fluids via direct fast_replace.
-  local same_ports = current_info and (not current_info.is_auto) and (not current_info.is_preview) and (not current_info.is_bp)
+  -- Only bridge when replacing a real (non-auto, non-preview) connector
+  -- that removes ports, changes orientation/tier/kind, or is mirrored, so stale
+  -- underground links detach cleanly while pure port additions preserve state via direct fast_replace.
+  local same_ports_or_superset = current_info and (not current_info.is_auto) and (not current_info.is_preview) and (not current_info.is_bp)
     and (not entity.mirroring) and (current_info.tier == tier_id) and (current_info.kind == kind)
-    and (entity.direction == use_dir) and (current_info.mask == local_mask)
+    and (entity.direction == use_dir)
+    and (bit32.band(current_info.mask or 0, local_mask) == (current_info.mask or 0))
+  local is_real_connector = current_info and (not current_info.is_auto) and (not current_info.is_preview)
+  local fluid_snap = is_real_connector and state_snapshot.snapshot_entity_fluids(entity) or nil
+  local wire_cb_snap = is_real_connector and state_snapshot.snapshot_entity_wires_and_cb(entity) or nil
   local bridge = nil
-  local bridge_name = shared.auto_name(tier_id, "utu")
-  local needs_bridge = not (current_info and (current_info.is_auto or current_info.is_preview)) and (not same_ports) and (entity.name ~= bridge_name)
+  local bridge_name = shared.entity_name(tier_id, "utu", 0)
+  local needs_bridge = is_real_connector and (not same_ports_or_superset) and (entity.name ~= bridge_name)
   if needs_bridge then
     bridge = surface.create_entity({
       name = bridge_name,
@@ -2365,6 +2370,8 @@ function M.replace_connector(entity, tier_id, kind, target_world_mask, desired_s
           restored.last_user = player_last
         end
         M.set_health_ratio(restored, health_ratio)
+        state_snapshot.restore_entity_fluids(restored, fluid_snap)
+        state_snapshot.restore_entity_wires_and_cb(restored, wire_cb_snap)
         M.sync_overlays(restored)
         if bridge.valid and bridge ~= restored then
           M.clear_overlays(bridge.unit_number)
@@ -2389,6 +2396,8 @@ function M.replace_connector(entity, tier_id, kind, target_world_mask, desired_s
     created.last_user = player_last
   end
   M.set_health_ratio(created, health_ratio)
+  state_snapshot.restore_entity_fluids(created, fluid_snap)
+  state_snapshot.restore_entity_wires_and_cb(created, wire_cb_snap)
   M.sync_overlays(created)
   return created
 end
@@ -3843,7 +3852,7 @@ local function swap_ug_pump_variant(entity, target_name, player, preset_cond, op
   local old_uid = entity.unit_number
   M.cleanup_entity_state(old_uid)
   local health_ratio = M.get_health_ratio(entity)
-  local fluids = entity.get_fluid_contents()
+  local fluid_snap = state_snapshot.snapshot_entity_fluids(entity)
   entity.destroy({ raise_destroy = true })
 
   local created_player = as_real_player(player) or as_real_player(last_user)
@@ -3875,11 +3884,7 @@ local function swap_ug_pump_variant(entity, target_name, player, preset_cond, op
         restored.last_user = last_user
       end
       M.set_health_ratio(restored, health_ratio)
-      for fname, famt in pairs(fluids or {}) do
-        if famt and famt > 0 then
-          restored.insert_fluid({ name = fname, amount = famt })
-        end
-      end
+      state_snapshot.restore_entity_fluids(restored, fluid_snap)
       M.restore_pump_state(restored, snap, { restore_cb = true, restore_cv_tracking = true })
       M.sync_cv_pump_gauges(restored)
       M.sync_overlays(restored)
@@ -3890,11 +3895,7 @@ local function swap_ug_pump_variant(entity, target_name, player, preset_cond, op
     created.last_user = last_user
   end
   M.set_health_ratio(created, health_ratio)
-  for fname, famt in pairs(fluids or {}) do
-    if famt and famt > 0 then
-      created.insert_fluid({ name = fname, amount = famt })
-    end
-  end
+  state_snapshot.restore_entity_fluids(created, fluid_snap)
   M.restore_pump_state(created, snap, {
     preset_cond = preset_cond,
     restore_cb = (preserve_cb == true),
@@ -4355,27 +4356,7 @@ function M.replace_flow_control_auto(entity, player, replaced_fc)
   end
 
   local real_player = as_real_player(player)
-  local undo_stack = real_player and real_player.undo_redo_stack or nil
-  local stale_action_idx = nil
-  local undo_idx = nil
-  if undo_stack and undo_stack.valid and undo_stack.get_undo_item_count() >= 1 then
-    local actions = undo_stack.get_undo_item(1)
-    if actions then
-      for i = #actions, 1, -1 do
-        local a = actions[i]
-        if a and a.type == "built-entity"
-          and (a.surface_index == nil or a.surface_index == surface.index)
-          and (a.target == nil or (a.target.name == orig_name
-            and a.target.position
-            and math.abs(a.target.position.x - pos.x) < 0.25
-            and math.abs(a.target.position.y - pos.y) < 0.25)) then
-          stale_action_idx = i
-          undo_idx = 1
-          break
-        end
-      end
-    end
-  end
+  local undo_stack, stale_action_idx, undo_idx = state_snapshot.find_stale_undo_action(real_player, surface, orig_name, pos)
 
   local gh_player = real_player or as_real_player(last_user)
 
@@ -4407,13 +4388,11 @@ function M.replace_flow_control_auto(entity, player, replaced_fc)
       })
       return nil, false
     end
-    if stale_action_idx and undo_stack and undo_stack.valid then
-      pcall(undo_stack.remove_undo_action, 1, stale_action_idx)
-    end
+    state_snapshot.remove_stale_undo_action(undo_stack, stale_action_idx)
     return created, true
   end
 
-  local fluids = entity.get_fluid_contents()
+  local fluid_snap = state_snapshot.snapshot_entity_fluids(entity)
   M.cleanup_mismatched_pump_gauges_at(surface, pos, nil)
   entity.destroy()
 
@@ -4436,20 +4415,14 @@ function M.replace_flow_control_auto(entity, player, replaced_fc)
     end
     return nil, false
   end
-  if stale_action_idx and undo_stack and undo_stack.valid then
-    pcall(undo_stack.remove_undo_action, 1, stale_action_idx)
-  end
+  state_snapshot.remove_stale_undo_action(undo_stack, stale_action_idx)
   local real_lu = as_real_player(last_user)
   if real_lu then
     created.last_user = real_lu
   elseif real_player then
     created.last_user = real_player
   end
-  for fname, famt in pairs(fluids or {}) do
-    if famt and famt > 0 then
-      created.insert_fluid({ name = fname, amount = famt })
-    end
-  end
+  state_snapshot.restore_entity_fluids(created, fluid_snap)
   M.set_health_ratio(created, health_ratio)
   if replaced_fc and replaced_fc.pump_state then
     M.restore_pump_state(created, replaced_fc.pump_state, {
@@ -4562,27 +4535,7 @@ function M.replace_ug_pipe_auto(entity, player)
   local health_ratio = M.get_health_ratio(entity)
 
   local real_player = as_real_player(player)
-  local undo_stack = real_player and real_player.undo_redo_stack or nil
-  local stale_action_idx = nil
-  local undo_idx = nil
-  if undo_stack and undo_stack.valid and undo_stack.get_undo_item_count() >= 1 then
-    local actions = undo_stack.get_undo_item(1)
-    if actions then
-      for i = #actions, 1, -1 do
-        local a = actions[i]
-        if a and a.type == "built-entity"
-          and (a.surface_index == nil or a.surface_index == surface.index)
-          and (a.target == nil or (a.target.name == orig_name
-            and a.target.position
-            and math.abs(a.target.position.x - pos.x) < 0.25
-            and math.abs(a.target.position.y - pos.y) < 0.25)) then
-          stale_action_idx = i
-          undo_idx = 1
-          break
-        end
-      end
-    end
-  end
+  local undo_stack, stale_action_idx, undo_idx = state_snapshot.find_stale_undo_action(real_player, surface, orig_name, pos)
 
   local gh_player = real_player or as_real_player(last_user)
 
@@ -4617,44 +4570,12 @@ function M.replace_ug_pipe_auto(entity, player)
     if old_mirror then
       created.mirroring = old_mirror
     end
-    if stale_action_idx and undo_stack and undo_stack.valid then
-      pcall(undo_stack.remove_undo_action, 1, stale_action_idx)
-    end
+    state_snapshot.remove_stale_undo_action(undo_stack, stale_action_idx)
     return created, true
   end
 
-  local fluids = entity.get_fluid_contents()
-  local wires = nil
-  local wire_conns = entity.get_wire_connectors(false)
-  if wire_conns then
-    for cid, conn in pairs(wire_conns) do
-      if conn and conn.valid then
-        for _, wc in ipairs(conn.connections or {}) do
-          local tgt = wc.target
-          local owner = tgt and tgt.valid and tgt.owner
-          if owner and owner.valid then
-            wires = wires or {}
-            wires[#wires + 1] = {
-              cid = cid,
-              target_entity = owner,
-              target_cid = tgt.wire_connector_id,
-              origin = wc.origin,
-            }
-          end
-        end
-      end
-    end
-  end
-  local cb_snap = nil
-  local cb = entity.get_control_behavior()
-  if cb and cb.valid then
-    ---@cast cb LuaSingleFluidBoxControlBehavior
-    cb_snap = {
-      circuit_exclusive_mode_of_operation = cb.circuit_exclusive_mode_of_operation,
-      read_temperature = cb.read_temperature,
-      temperature_signal = cb.temperature_signal and util.table.deepcopy(cb.temperature_signal) or nil,
-    }
-  end
+  local fluid_snap = state_snapshot.snapshot_entity_fluids(entity)
+  local wire_cb_snap = state_snapshot.snapshot_entity_wires_and_cb(entity)
 
   entity.destroy()
 
@@ -4679,9 +4600,7 @@ function M.replace_ug_pipe_auto(entity, player)
     end
     return nil, false
   end
-  if stale_action_idx and undo_stack and undo_stack.valid then
-    pcall(undo_stack.remove_undo_action, 1, stale_action_idx)
-  end
+  state_snapshot.remove_stale_undo_action(undo_stack, stale_action_idx)
   local real_lu = as_real_player(last_user)
   if real_lu then
     created.last_user = real_lu
@@ -4691,38 +4610,9 @@ function M.replace_ug_pipe_auto(entity, player)
   if old_mirror then
     created.mirroring = old_mirror
   end
-  for fname, famt in pairs(fluids or {}) do
-    if famt and famt > 0 then
-      created.insert_fluid({ name = fname, amount = famt })
-    end
-  end
+  state_snapshot.restore_entity_fluids(created, fluid_snap)
   M.set_health_ratio(created, health_ratio)
-  if cb_snap then
-    local ncb = created.get_or_create_control_behavior()
-    if ncb then
-      ---@cast ncb LuaSingleFluidBoxControlBehavior
-      if cb_snap.circuit_exclusive_mode_of_operation ~= nil then
-        ncb.circuit_exclusive_mode_of_operation = cb_snap.circuit_exclusive_mode_of_operation
-      end
-      if cb_snap.read_temperature ~= nil then
-        ncb.read_temperature = cb_snap.read_temperature
-      end
-      if cb_snap.temperature_signal ~= nil then
-        ncb.temperature_signal = util.table.deepcopy(cb_snap.temperature_signal)
-      end
-    end
-  end
-  if wires then
-    for _, w in ipairs(wires) do
-      if w.target_entity and w.target_entity.valid then
-        local dst_conn = created.get_wire_connector(w.cid, true)
-        local tgt_conn = w.target_entity.get_wire_connector(w.target_cid, false)
-        if dst_conn and dst_conn.valid and tgt_conn and tgt_conn.valid then
-          pcall(dst_conn.connect_to, tgt_conn, false, w.origin or defines.wire_origin.player)
-        end
-      end
-    end
-  end
+  state_snapshot.restore_entity_wires_and_cb(created, wire_cb_snap)
   return created, true
 end
 

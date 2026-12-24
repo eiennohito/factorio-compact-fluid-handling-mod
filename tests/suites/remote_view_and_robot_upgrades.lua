@@ -98,16 +98,21 @@ table.insert(cases, {
     local down_tgt = g_down.to_be_upgraded() and g_down.get_upgrade_target() or nil
     local up_ent = g_down.apply_upgrade()
     local f_after = (up_ent and up_ent.valid) and up_ent.get_fluid(1) or nil
+    local g_south_after = core.find_connector_at(surface, { 20.5, 3.5 })
+    local gs_after = (g_south_after and g_south_after.valid) and g_south_after.get_fluid(1) or nil
+    local total_after = ((f_after and f_after.name == ctx.FLUID_A) and f_after.amount or 0)
+      + ((gs_after and gs_after.name == ctx.FLUID_A) and gs_after.amount or 0)
     local down_ok = (pre_ug == 4) and down_q_ok
       and (down_tgt ~= nil and down_tgt.name == shared.entity_name(t1_id, "gtu", 3))
       and (up_ent and up_ent.valid and up_ent.name == shared.entity_name(t1_id, "gtu", 3))
       and (not up_ent.to_be_upgraded())
       and (core.get_connected_underground_mask(up_ent) == 0)
-      and (f_after ~= nil and f_after.name == ctx.FLUID_A and f_after.amount >= 49)
+      and (f_after ~= nil and f_after.name == ctx.FLUID_A and f_after.amount >= 24)
+      and (math.abs(total_after - 50) < 0.5)
       and ((not down_old_uid) or up_ent.unit_number == down_old_uid or storage.overlays[down_old_uid] == nil)
       and (r_inv.get_item_count(gtu_item) == 10)
-    if g_south and g_south.valid then
-      core.clear_overlays(g_south.unit_number)
+    if g_south_after and g_south_after.valid then
+      core.clear_overlays(g_south_after.unit_number)
     end
 
     -- 5. Non-canonical robot UTU upgrade gets canonicalized

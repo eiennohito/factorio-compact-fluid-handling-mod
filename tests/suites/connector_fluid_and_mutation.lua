@@ -244,6 +244,159 @@ table.insert(cases, {
   end,
 })
 
+local function pick_hot_fluid()
+  if prototypes.fluid["steam"] and prototypes.fluid["steam"].max_temperature >= 500 then
+    return "steam", 500
+  end
+  for fname, fp in pairs(prototypes.fluid) do
+    if fp.max_temperature > fp.default_temperature + 10 then
+      return fname, math.min(fp.max_temperature, fp.default_temperature + 200)
+    end
+  end
+  return nil, nil
+end
+
+table.insert(cases, {
+  name = "connector_replace_preserves_fluid_temp_wires_and_cb",
+  description = "Connector replacement preserves fluid amount, temperature, segment conservation, circuit wires, and control behavior",
+  run = function(ctx)
+    local surface = ctx.surface
+    local player = ctx.player
+    local t1_id = ctx.t1_id
+    local t2_id = ctx.t2_id
+    local utu_item = shared.user_item_name(t1_id, "utu")
+    local utu_item_t2 = shared.user_item_name(t2_id, "utu")
+    player.get_main_inventory().insert({ name = utu_item, count = 20 })
+    player.get_main_inventory().insert({ name = utu_item_t2, count = 20 })
+
+    local hot_fluid, hot_temp = pick_hot_fluid()
+    local test_fluid = hot_fluid or ctx.FLUID_A
+    local test_temp = hot_temp
+
+    local function has_wire(ent, cid)
+      local c = ent and ent.valid and ent.get_wire_connector(cid, false)
+      return (c ~= nil and c.valid and c.connection_count > 0) == true
+    end
+
+    local function check_temp(ent)
+      if not test_temp then return true end
+      local f = ent and ent.valid and ent.get_fluid(1)
+      return (f ~= nil and f.name == test_fluid and f.temperature ~= nil and math.abs(f.temperature - test_temp) < 0.5) == true
+    end
+
+    -- 1. Single UTU: port add (m1 -> m3), port remove (m3 -> m1), direction change (m2 -> m3), tier upgrade (t1 -> t2)
+    local red = defines.wire_connector_id.circuit_red
+    local green = defines.wire_connector_id.circuit_green
+    local pole = surface.create_entity({ name = "small-electric-pole", position = { 1.5, 0.5 }, force = "player" })
+    local e = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 1), position = { 0.5, 0.5 }, direction = D.north, force = "player" })
+    e.add_fluid(1, { name = test_fluid, amount = 50, temperature = test_temp })
+    local cb = e.get_or_create_control_behavior()
+    ---@cast cb LuaSingleFluidBoxControlBehavior
+    cb.read_temperature = true
+    cb.temperature_signal = { type = "virtual", name = "signal-T" }
+    e.get_wire_connector(red, true).connect_to(pole.get_wire_connector(red, true), false, defines.wire_origin.player)
+    e.get_wire_connector(green, true).connect_to(pole.get_wire_connector(green, true), false, defines.wire_origin.player)
+
+    local function verify_state(ent, exp_amt)
+      local f = ent and ent.valid and ent.get_fluid(1)
+      local ncb = ent and ent.valid and ent.get_control_behavior()
+      local amt_ok = f ~= nil and f.name == test_fluid and math.abs(f.amount - exp_amt) < 0.5
+      local tmp_ok = check_temp(ent)
+      local w_ok = has_wire(ent, red) and has_wire(ent, green)
+      local cb_ok = ncb ~= nil and ncb.type == defines.control_behavior.type.single_fluid_box
+        and ncb.read_temperature == true
+        and ncb.temperature_signal ~= nil and ncb.temperature_signal.name == "signal-T"
+      return amt_ok and tmp_ok and w_ok and cb_ok
+    end
+
+    e = core.mutate_entity(e, 2, player) -- m1 -> m3 (port add)
+    local add_ok = verify_state(e, 50)
+    e = core.mutate_entity(e, 2, player) -- m3 -> m1 (port remove, bridged)
+    local rem_ok = verify_state(e, 50)
+    e = core.replace_connector(e, t1_id, "utu", 2, nil) -- m1 -> m2 (canonical dir change, bridged)
+    local dir_ok = verify_state(e, 50)
+    e = core.replace_connector(e, t2_id, "utu", 2, nil) -- t1 -> t2 (tier upgrade, bridged)
+    local upg_ok = verify_state(e, 50)
+
+    local function seg_id_of(ent)
+      return (ent and ent.valid and ent.has_fluid_segment(1)) and ent.get_fluid_segment_id(1) or nil
+    end
+
+    local function seg_amt_of(ent)
+      if not (ent and ent.valid) then return nil end
+      if ent.has_fluid_segment(1) then
+        local sf = ent.get_fluid_segment_fluid(1)
+        return sf and sf.amount or 0
+      end
+      local f = ent.get_fluid(1)
+      return f and f.amount or 0
+    end
+
+    -- 2. Full 2-connector pair: port add (staying linked) & port remove (detaching)
+    local a = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 2), position = { 20.5, 10.5 }, direction = D.north, force = "player" })
+    local b = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 8), position = { 24.5, 10.5 }, direction = D.north, force = "player" })
+    local a_cap = a.get_fluid_capacity(1)
+    a.add_fluid_segment_fluid(1, { name = test_fluid, amount = 100000, temperature = test_temp })
+    local full_before = seg_amt_of(a) or 0
+    local na = core.mutate_entity(a, 1, player) -- m2 + N -> m3 (canonical dir changes, still linked to b)
+    local full_seg_add = seg_amt_of(na)
+    local full_add_ok = na ~= nil and na.valid and full_seg_add ~= nil
+      and (seg_id_of(na) ~= nil and seg_id_of(na) == seg_id_of(b))
+      and math.abs(full_seg_add - full_before) < 0.5
+    local na2 = na and core.mutate_entity(na, 2, player) or nil -- remove E -> detaches from b (paired toggle replaces b!)
+    local b_after = core.find_connector_at(surface, { 24.5, 10.5 })
+    local full_after_rem = ((na2 and na2.valid and na2.get_fluid(1)) and na2.get_fluid(1).amount or 0)
+      + ((b_after and b_after.valid and b_after.get_fluid(1)) and b_after.get_fluid(1).amount or 0)
+    local full_rem_ok = na2 ~= nil and na2.valid and b_after ~= nil and b_after.valid
+      and (seg_id_of(na2) == nil or seg_id_of(na2) ~= seg_id_of(b_after))
+      and math.abs(full_after_rem - full_before) < 0.5
+
+    -- 3. Half-full 2-connector pair: must NOT duplicate fluid on add or remove
+    local c = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 2), position = { 40.5, 30.5 }, direction = D.north, force = "player" })
+    local d = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 8), position = { 44.5, 30.5 }, direction = D.north, force = "player" })
+    local half_amt = math.min(50, a_cap * 0.5)
+    c.add_fluid_segment_fluid(1, { name = test_fluid, amount = half_amt, temperature = test_temp })
+    local half_before = seg_amt_of(c) or 0
+    local nc = core.mutate_entity(c, 1, player)
+    local half_seg_add = seg_amt_of(nc)
+    local half_add_ok = nc ~= nil and nc.valid and half_seg_add ~= nil
+      and (seg_id_of(nc) ~= nil and seg_id_of(nc) == seg_id_of(d))
+      and math.abs(half_seg_add - half_before) < 0.5
+    local nc2 = nc and core.mutate_entity(nc, 2, player) or nil
+    local d_after = core.find_connector_at(surface, { 44.5, 30.5 })
+    local half_after_rem = ((nc2 and nc2.valid and nc2.get_fluid(1)) and nc2.get_fluid(1).amount or 0)
+      + ((d_after and d_after.valid and d_after.get_fluid(1)) and d_after.get_fluid(1).amount or 0)
+    local half_rem_ok = nc2 ~= nil and nc2.valid and d_after ~= nil and d_after.valid
+      and (seg_id_of(nc2) == nil or seg_id_of(nc2) ~= seg_id_of(d_after))
+      and math.abs(half_after_rem - half_before) < 0.5
+
+    -- 4. Underground pipe auto proxy replacement preserves temperature, wires, and CB
+    local ptg_ok = true
+    local ptg_auto_name = shared.ptg_auto_name("pipe-to-ground")
+    if prototypes.entity[ptg_auto_name] then
+      local pp = surface.create_entity({ name = ptg_auto_name, position = { 60.5, 50.5 }, direction = D.north, force = "player" })
+      local pole2 = surface.create_entity({ name = "small-electric-pole", position = { 61.5, 50.5 }, force = "player" })
+      pp.add_fluid(1, { name = test_fluid, amount = 50, temperature = test_temp })
+      local pcb = pp.get_or_create_control_behavior()
+      ---@cast pcb LuaSingleFluidBoxControlBehavior
+      pcb.read_temperature = true
+      pp.get_wire_connector(red, true).connect_to(pole2.get_wire_connector(red, true), false, defines.wire_origin.player)
+      local pq = core.replace_ug_pipe_auto(pp, player)
+      local pncb = pq and pq.valid and pq.get_control_behavior()
+      ---@cast pncb LuaSingleFluidBoxControlBehavior?
+      ptg_ok = pq ~= nil and pq.valid and check_temp(pq) and has_wire(pq, red)
+        and pncb ~= nil and pncb.read_temperature == true
+    end
+
+    local ok = add_ok and rem_ok and dir_ok and upg_ok and full_add_ok and full_rem_ok and half_add_ok and half_rem_ok and ptg_ok
+    return ok, string.format(
+      "add=%s rem=%s dir=%s upg=%s full=(%s,%s) half=(%s,%s) ptg=%s",
+      tostring(add_ok), tostring(rem_ok), tostring(dir_ok), tostring(upg_ok),
+      tostring(full_add_ok), tostring(full_rem_ok), tostring(half_add_ok), tostring(half_rem_ok), tostring(ptg_ok)
+    )
+  end,
+})
+
 return {
   name = "connector_fluid_and_mutation",
   description = "Basic fluid linking, connector replacement, hover toggles, tier upgrades, paste, and cleanup",
