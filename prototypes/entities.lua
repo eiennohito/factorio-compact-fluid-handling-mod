@@ -603,6 +603,20 @@ local function create_hidden_pump_gauge(gauge_name, is_input, reach, order_str, 
   base_tank.subgroup = "other"
   base_tank.minable = nil
   base_tank.placeable_by = nil
+  base_tank.next_upgrade = nil
+  base_tank.fast_replaceable_group = nil
+  base_tank.additional_pastable_entities = nil
+  base_tank.factoriopedia_alternative = nil
+  base_tank.deconstruction_alternative = nil
+  base_tank.corpse = nil
+  base_tank.dying_explosion = nil
+  base_tank.damaged_trigger_effect = nil
+  base_tank.working_sound = nil
+  base_tank.open_sound = nil
+  base_tank.close_sound = nil
+  base_tank.water_reflection = nil
+  base_tank.created_smoke = nil
+  base_tank.heating_energy = nil
   base_tank.max_health = 500
   base_tank.collision_box = { { -0.29, -0.29 }, { 0.29, 0.29 } }
   base_tank.collision_mask = { layers = {} }

@@ -335,8 +335,15 @@ table.insert(cases, {
         end
         if v.gauge_base then
           for _, sfx in ipairs({ "-input", "-output" }) do
-            local gp = prototypes.entity[v.gauge_base .. sfx]
-            if gp and gp.subgroup.name ~= "other" then sub_ok = false end
+            local gname = v.gauge_base .. sfx
+            local gp = prototypes.entity[gname]
+            if gp then
+              if gp.subgroup.name ~= "other" then sub_ok = false end
+              if gp.next_upgrade ~= nil or (gp.fast_replaceable_group ~= nil and gp.fast_replaceable_group ~= gname) then
+                up_ok = false
+              end
+              assert_not_upgradable(gname)
+            end
           end
         end
       end

@@ -1,7 +1,7 @@
 {
-  "description": "Bob's Logistics + Angel's Petrochem (multi-tier pipes + built-in valves)",
+  "description": "Bob's Logistics + Angel's Petrochem + Configurable Valves (multi-tier pipes + built-in valves + CV pump gauges)",
   "dlcs": false,
-  "mods": ["boblogistics", "angelspetrochem"],
+  "mods": ["boblogistics", "angelspetrochem", "configurable-valves"],
   "settings": {},
   "config_change": true
 }

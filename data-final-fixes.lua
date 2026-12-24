@@ -803,6 +803,7 @@ do
         for _, sfx in ipairs({ "-input", "-output" }) do
           local ge = data.raw["storage-tank"] and data.raw["storage-tank"][v.gauge_base .. sfx]
           if ge then
+            ge.next_upgrade = nil
             ge.heating_energy = nil
             apply_ug_coll(ge.fluid_box, p_ug_coll)
           end
