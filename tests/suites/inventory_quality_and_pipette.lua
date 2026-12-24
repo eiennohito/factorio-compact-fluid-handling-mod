@@ -344,6 +344,60 @@ table.insert(cases, {
   end,
 })
 
+table.insert(cases, {
+  name = "downgrade_refund_and_unaffordable_fluid_lock",
+  description = "Superseding a queued downgrade refunds net item delta (except in free build) and rejected branches do not lock cursor fluid",
+  run = function(ctx)
+    local surface = ctx.surface
+    local player = ctx.player
+    local t1_id = ctx.t1_id
+    local utu_item = shared.user_item_name(t1_id, "utu")
+    local inv = player.get_main_inventory()
+    inv.insert({ name = utu_item, count = 10 })
+
+    -- 1. Pending downgrade m15 (cost 3) -> m1 (cost 1), opened east by new connector -> m3 (cost 1)
+    -- Net refund = +2, self cost = 1 -> 10 - 1 + 2 = 11
+    local peer = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 15), position = { -4.5, 0.5 }, direction = D.north, force = "player" })
+    local _, q_ok = core.queue_connector_upgrade(peer, t1_id, "utu", 1, nil)
+    local e = ctx.sim_build(utu_item, { 0.5, 0.5 }, D.north)
+    local p_after = core.find_connector_at(surface, { -4.5, 0.5 })
+    local refund_ok = q_ok and e ~= nil and e.valid and p_after ~= nil and p_after.valid
+      and core.get_connector_world_mask(e) == 8
+      and core.get_connector_world_mask(p_after) == 3
+      and inv.get_item_count(utu_item) == 11
+
+    -- 2. Free build (cheat_mode) must NOT mint items on negative peer_extra
+    inv.clear()
+    inv.insert({ name = utu_item, count = 5 })
+    local peer2 = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 15), position = { -4.5, 20.5 }, direction = D.north, force = "player" })
+    core.queue_connector_upgrade(peer2, t1_id, "utu", 1, nil)
+    local cheat_actor = ctx.make_mock_actor({ inventory = inv })
+    cheat_actor.cheat_mode = true
+    local auto2 = surface.create_entity({ name = shared.auto_name(t1_id, "utu"), position = { 0.5, 20.5 }, direction = D.north, force = "player" })
+    core.apply_on_built(auto2, cheat_actor, { tier = t1_id, kind = "utu", is_auto = true, user_item = utu_item })
+    local p2_after = core.find_connector_at(surface, { -4.5, 20.5 })
+    local no_mint_ok = p2_after ~= nil and p2_after.valid
+      and core.get_connector_world_mask(p2_after) == 3
+      and inv.get_item_count(utu_item) == 5
+
+    -- 3. Unaffordable fluid branch must NOT return a locked_fluid
+    inv.clear()
+    inv.insert({ name = utu_item, count = 1 })
+    local p_wet = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 5), position = { 4.5, 40.5 }, direction = D.north, force = "player" })
+    p_wet.add_fluid(1, { name = ctx.FLUID_A, amount = 50 })
+    local e_dry, locked_f, prop = ctx.sim_build(utu_item, { 0.5, 40.5 }, D.north)
+    local dry_ok = e_dry ~= nil and e_dry.valid
+      and core.get_connector_world_mask(e_dry) == 0
+      and locked_f == nil
+      and not prop
+
+    return (refund_ok and no_mint_ok and dry_ok), string.format(
+      "refund=%s no_mint=%s dry=%s(lock=%s)",
+      tostring(refund_ok), tostring(no_mint_ok), tostring(dry_ok), tostring(locked_f)
+    )
+  end,
+})
+
 return {
   name = "inventory_quality_and_pipette",
   description = "Scaled item costs, cursor restoration, pipette resolution, and quality-aware accounting",

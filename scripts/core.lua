@@ -1660,8 +1660,9 @@ end
 ---@param recent_set? table<string, integer>
 ---@param preferred_fluid? string
 ---@param fluid_cache? CFH.FluidCache
+---@param expected_force? ForceID
 ---@return CFH.AutoconnectTarget?
-function M.scan_autoconnect_target(surface, origin, scan_dir, origin_reach, source_fluid, expected_cat, recent_set, preferred_fluid, fluid_cache)
+function M.scan_autoconnect_target(surface, origin, scan_dir, origin_reach, source_fluid, expected_cat, recent_set, preferred_fluid, fluid_cache, expected_force)
   local ox = origin.x or origin[1]
   local oy = origin.y or origin[2]
   local vec = shared.DIR_VECTOR[scan_dir]
@@ -1735,7 +1736,8 @@ function M.scan_autoconnect_target(surface, origin, scan_dir, origin_reach, sour
               elseif shared.has_bit(peer_wmask, scan_bit) then
                 -- Same-dir port blocks ray beyond this tile unless we can also open opp_bit without conflict
                 stop_ray = true
-                if (not conflict) and step <= math.min(origin_reach, peer_reach) then
+                if (not conflict) and step <= math.min(origin_reach, peer_reach)
+                  and ((not expected_force) or e.force == expected_force) then
                   consider({
                     entity = e,
                     is_cfh = true,
@@ -1747,7 +1749,8 @@ function M.scan_autoconnect_target(surface, origin, scan_dir, origin_reach, sour
                     recent_rank = recent_rank,
                   })
                 end
-              elseif (not conflict) and step <= math.min(origin_reach, peer_reach) then
+              elseif (not conflict) and step <= math.min(origin_reach, peer_reach)
+                and ((not expected_force) or e.force == expected_force) then
                 local peer_pref = M.fluid_preference_score(peer_fluid, eff_preferred)
                 local p_cat = expected_cat or peer_cat
                 local perp_shadowed = M.is_perp_shadowed(surface, p, opp_dir, origin_reach, peer_pref, recent_rank, p_cat, recent_set, eff_preferred, fluid_cache, origin_tx, origin_ty)
@@ -1773,8 +1776,9 @@ function M.scan_autoconnect_target(surface, origin, scan_dir, origin_reach, sour
               if not needs_adapt then
                 stop_ray = true
               end
-              local peer_fluid = M.get_entity_fluid_id(e, false, fluid_cache)
-              if (not M.check_fluid_conflict(source_fluid, peer_fluid)) and step <= math.min(origin_reach, peer_reach) then
+              local can_use_peer = (not needs_adapt) or (not expected_force) or (e.force == expected_force)
+              local peer_fluid = can_use_peer and M.get_entity_fluid_id(e, false, fluid_cache) or nil
+              if can_use_peer and (not M.check_fluid_conflict(source_fluid, peer_fluid)) and step <= math.min(origin_reach, peer_reach) then
                 local opp_bit_noncfh = shared.dir_to_bit(opp_dir)
                 local closer = M.scan_opposing_pipe(surface, p, opp_dir, peer_reach, true, expected_cat, true, false, fluid_cache)
                 local shadowed = closer and (not closer.needs_adapt) and closer.distance and closer.distance < step
@@ -2472,7 +2476,7 @@ function M.mutate_entity(entity, toggle_world_bit, player)
     -- Autopair only with a fluid-compatible peer (and skip incompatible perpendicular connectors);
     -- opening `entity`'s own `toggle_world_bit` stays allowed so manual pairing works if needed.
     local self_fluid = M.get_planned_fluid_id(entity)
-    local target = M.scan_autoconnect_target(entity.surface, entity.position, toggle_dir, reach, self_fluid, self_cat, nil)
+    local target = M.scan_autoconnect_target(entity.surface, entity.position, toggle_dir, reach, self_fluid, self_cat, nil, nil, nil, entity.force)
     if target and target.entity and target.entity.valid then
       if target.is_cfh and target.need_open_peer then
         local pe = target.entity
@@ -2617,33 +2621,10 @@ local function cand_priority_less(a, b)
   return (a.order_idx or 9) < (b.order_idx or 9)
 end
 
--- Scan all 4 cardinal directions, prioritizing preferred fluid and recent placements over closer non-matching ones,
--- and refusing equal-priority 2D perpendicular fluid ambiguity conservatively (falls back to m0 / safe dry directions).
----@param surface LuaSurface
----@param pos MapPosition
----@param reach integer
+---@param cands CFH.AutoconnectCandidate[]
 ---@param source_fluid? string
----@param self_cat? string
----@param recent_set? table<string, integer>
----@param preferred_fluid? string
----@return CFH.BitMask, CFH.AutoconnectCandidate[], string?
-local function scan_autoconnect_directions(surface, pos, reach, source_fluid, self_cat, recent_set, preferred_fluid)
-  local fluid_cache = { by_uid = {}, by_seg = {} }
-  local cands = {}
-  local had_cand_dir = {}
-  for idx, dir in ipairs(shared.DIR_ORDER) do
-    local target = M.scan_autoconnect_target(surface, pos, dir, reach, source_fluid, self_cat, recent_set, preferred_fluid, fluid_cache)
-    if target then
-      had_cand_dir[dir] = true
-      table.insert(cands, {
-        dir = dir,
-        bit = shared.dir_to_bit(dir),
-        target = target,
-        order_idx = idx,
-      })
-    end
-  end
-
+---@return CFH.AutoconnectCandidate[], string?
+local function select_autoconnect_candidates(cands, source_fluid)
   table.sort(cands, cand_priority_less)
 
   -- Detect equal-priority 2D perpendicular fluid conflict when `source_fluid` is nil:
@@ -2674,35 +2655,68 @@ local function scan_autoconnect_directions(surface, pos, reach, source_fluid, se
     end
   end
 
-  local wmask = 0
-  local peers = {}
   local locked_fluid = source_fluid
-
+  local accepted = {}
   for _, c in ipairs(cands) do
     local t = c.target
     local is_ambiguous_cand = skip_top_ambiguous
       and t.fluid_id ~= nil
       and (t.pref_score or 1) == top_pref
       and (t.recent_rank or 0) == top_rank
-
     if not is_ambiguous_cand then
       if (not skip_top_ambiguous) or (t.fluid_id == nil) then
         if not M.check_fluid_conflict(locked_fluid, t.fluid_id) then
-          wmask = shared.set_bit(wmask, c.bit)
           if (not locked_fluid) and t.fluid_id then
             locked_fluid = t.fluid_id
           end
-          table.insert(peers, { dir = c.dir, bit = c.bit, target = t })
+          accepted[#accepted + 1] = c
         end
       end
     end
+  end
+
+  return accepted, locked_fluid
+end
+
+-- Scan all 4 cardinal directions, prioritizing preferred fluid and recent placements over closer non-matching ones,
+-- and refusing equal-priority 2D perpendicular fluid ambiguity conservatively (falls back to m0 / safe dry directions).
+---@param surface LuaSurface
+---@param pos MapPosition
+---@param reach integer
+---@param source_fluid? string
+---@param self_cat? string
+---@param recent_set? table<string, integer>
+---@param preferred_fluid? string
+---@param expected_force? ForceID
+---@return CFH.BitMask, CFH.AutoconnectCandidate[], string?
+local function scan_autoconnect_directions(surface, pos, reach, source_fluid, self_cat, recent_set, preferred_fluid, expected_force)
+  local fluid_cache = { by_uid = {}, by_seg = {} }
+  local cands = {}
+  local had_cand_dir = {}
+  for idx, dir in ipairs(shared.DIR_ORDER) do
+    local target = M.scan_autoconnect_target(surface, pos, dir, reach, source_fluid, self_cat, recent_set, preferred_fluid, fluid_cache, expected_force)
+    if target then
+      had_cand_dir[dir] = true
+      table.insert(cands, {
+        dir = dir,
+        bit = shared.dir_to_bit(dir),
+        target = target,
+        order_idx = idx,
+      })
+    end
+  end
+
+  local peers, locked_fluid = select_autoconnect_candidates(cands, source_fluid)
+  local wmask = 0
+  for _, pr in ipairs(peers) do
+    wmask = shared.set_bit(wmask, pr.bit)
   end
 
   if wmask ~= 0 and locked_fluid ~= nil then
     for _, dir in ipairs(shared.DIR_ORDER) do
       local bit = shared.dir_to_bit(dir)
       if not shared.has_bit(wmask, bit) then
-        local rescan = M.scan_autoconnect_target(surface, pos, dir, reach, locked_fluid, self_cat, recent_set, locked_fluid, fluid_cache)
+        local rescan = M.scan_autoconnect_target(surface, pos, dir, reach, locked_fluid, self_cat, recent_set, locked_fluid, fluid_cache, expected_force)
         if rescan and (not M.check_fluid_conflict(locked_fluid, rescan.fluid_id))
           and (had_cand_dir[dir] or rescan.fluid_id == locked_fluid) then
           wmask = shared.set_bit(wmask, bit)
@@ -2722,8 +2736,9 @@ end
 ---@param build_dir? defines.direction
 ---@param recent_set? table<string, integer>
 ---@param preferred_fluid? string
+---@param expected_force? ForceID
 ---@return CFH.BitMask, CFH.AutoconnectCandidate[]
-function M.compute_projected_mask(surface, pos, tier_id, kind, build_dir, recent_set, preferred_fluid)
+function M.compute_projected_mask(surface, pos, tier_id, kind, build_dir, recent_set, preferred_fluid, expected_force)
   local reach = shared.tier_distance(tier_id, kind)
   local self_cat = shared.tier_connection_category(tier_id)
   local source_fluid = nil
@@ -2731,7 +2746,7 @@ function M.compute_projected_mask(surface, pos, tier_id, kind, build_dir, recent
     source_fluid = M.get_adjacent_surface_fluid(surface, pos, build_dir, self_cat)
   end
 
-  local wmask, peers = scan_autoconnect_directions(surface, pos, reach, source_fluid, self_cat, recent_set, preferred_fluid)
+  local wmask, peers = scan_autoconnect_directions(surface, pos, reach, source_fluid, self_cat, recent_set, preferred_fluid, expected_force)
 
   -- Conservative m0 fallback when no safe guided connection is found
   return wmask, peers
@@ -2744,6 +2759,118 @@ end
 local function compute_peer_opened_mask(pe, _pinfo, open_bit)
   local pw_old = M.get_planned_world_mask(pe)
   return shared.set_bit(pw_old, open_bit)
+end
+
+---@param pr CFH.AutoconnectCandidate
+---@param is_gh_actor boolean
+---@param player LuaPlayer?
+---@param actor_force? ForceID
+---@param free_build boolean
+---@param get_avail? fun(item: string, qual: string): integer, string
+---@param avail_cache? table<string, integer>
+---@param self_key? string
+---@param self_extra? integer
+---@return boolean, table?
+local function plan_peer_expansion(pr, is_gh_actor, player, actor_force, free_build, get_avail, avail_cache, self_key, self_extra)
+  local target = pr.target
+  local pe = target and target.entity
+  if not (target and pe and pe.valid) then
+    return true, nil
+  end
+  local pinfo = target.cfh_info
+  local pbit = target.peer_bit
+  if target.need_open_peer and pinfo and pbit then
+    if actor_force and pe.force ~= actor_force then
+      return false, nil
+    end
+    local pw_new = compute_peer_opened_mask(pe, pinfo, pbit)
+    local p_sdir = (pinfo.kind == "gtu") and pe.direction or nil
+    if M.is_ghost(pe) then
+      return true, {
+        mode = "ghost_replace",
+        entity = pe,
+        info = pinfo,
+        pw_new = pw_new,
+        surface_dir = p_sdir,
+        peer_extra = 0,
+      }
+    end
+    if is_gh_actor or M.needs_robot_job(player, pe) then
+      return true, {
+        mode = "robot_queue",
+        entity = pe,
+        info = pinfo,
+        pw_new = pw_new,
+        surface_dir = p_sdir,
+        peer_extra = 0,
+      }
+    end
+    local peer_item = shared.user_item_name(pinfo.tier, pinfo.kind)
+    local peer_qual = inv.entity_quality(pe)
+    local pw_old = M.get_connector_world_mask(pe)
+    local peer_extra = shared.item_cost(pinfo.kind, pw_new) - shared.item_cost(pinfo.kind, pw_old)
+    if peer_extra > 0 and (not free_build) and get_avail and avail_cache then
+      local avail_p, pk = get_avail(peer_item, peer_qual)
+      local eff_avail = (pk == self_key and self_extra) and (avail_p - self_extra) or avail_p
+      if eff_avail < peer_extra then
+        return false, nil
+      end
+      avail_cache[pk] = avail_p - peer_extra
+    end
+    return true, {
+      mode = "real_replace",
+      entity = pe,
+      info = pinfo,
+      pw_new = pw_new,
+      surface_dir = p_sdir,
+      peer_item = peer_item,
+      peer_qual = peer_qual,
+      peer_extra = peer_extra,
+    }
+  elseif (not target.is_cfh) and target.needs_adapt then
+    if actor_force and pe.force ~= actor_force then
+      return false, nil
+    end
+    return true, {
+      mode = "adapt_fc",
+      entity = pe,
+      world_dir = shared.opposite_dir(pr.dir),
+    }
+  end
+  return true, nil
+end
+
+---@param plan? table
+---@param player LuaPlayer?
+---@param deltas? table
+---@param free_build boolean
+---@param self_cat? string
+---@return boolean
+local function execute_peer_plan(plan, player, deltas, free_build, self_cat)
+  if not plan then return false end
+  local pe = plan.entity
+  if not (pe and pe.valid) then return false end
+  if plan.mode == "ghost_replace" then
+    local new_peer = M.replace_connector(pe, plan.info.tier, plan.info.kind, plan.pw_new, plan.surface_dir)
+    return (new_peer ~= nil and new_peer.valid)
+  elseif plan.mode == "robot_queue" then
+    local _, q_ok = M.queue_connector_upgrade(pe, plan.info.tier, plan.info.kind, plan.pw_new, player)
+    return (q_ok == true)
+  elseif plan.mode == "real_replace" then
+    M.cancel_connector_upgrade(pe, player)
+    local new_peer = M.replace_connector(pe, plan.info.tier, plan.info.kind, plan.pw_new, plan.surface_dir)
+    local peer_ok = (new_peer ~= nil and new_peer.valid)
+    if peer_ok and deltas and (not free_build) and plan.peer_item and plan.peer_extra and plan.peer_extra ~= 0 then
+      M.add_delta(deltas, plan.peer_item, -plan.peer_extra, plan.peer_qual)
+    end
+    return peer_ok
+  elseif plan.mode == "adapt_fc" then
+    if self_cat then
+      M.adapt_flow_control_side(pe, plan.world_dir, self_cat, player)
+      return true
+    end
+  end
+  return false
 end
 
 ---@param player LuaPlayer?
@@ -2852,7 +2979,7 @@ function M.autoconnect_underground_pipe(entity, player, recent_set, preferred_fl
         if not already_has_open then
           local best_target = nil
           for ci = 1, #cats do
-            local t = M.scan_autoconnect_target(surface, pos, world_dir, reach, source_fluid, cats[ci], recent_set, preferred_fluid, fluid_cache)
+            local t = M.scan_autoconnect_target(surface, pos, world_dir, reach, source_fluid, cats[ci], recent_set, preferred_fluid, fluid_cache, entity.force)
             if t then
               if (not best_target)
                 or M.is_higher_priority_score(t.pref_score or 1, t.recent_rank or 0, best_target.pref_score or 1, best_target.recent_rank or 0)
@@ -2887,63 +3014,16 @@ function M.autoconnect_underground_pipe(entity, player, recent_set, preferred_fl
     return false, source_fluid, false
   end
 
-  table.sort(cands, cand_priority_less)
-
-  local skip_top_ambiguous = false
-  local top_pref, top_rank = nil, nil
-  if (not source_fluid) and #cands >= 2 then
-    local first_f = nil
-    for _, c in ipairs(cands) do
-      local t = c.target
-      if t and t.fluid_id then
-        local cp = t.pref_score or 1
-        local cr = t.recent_rank or 0
-        if not top_pref then
-          top_pref = cp
-          top_rank = cr
-          first_f = c
-        elseif cp == top_pref and cr == top_rank and first_f and first_f.target then
-          if M.check_fluid_conflict(first_f.target.fluid_id, t.fluid_id)
-            and c.dir ~= shared.opposite_dir(first_f.dir) then
-            skip_top_ambiguous = true
-            break
-          end
-        else
-          break
-        end
-      end
-    end
-  end
-
-  local locked_fluid = source_fluid
-  local accepted = {}
-  for _, c in ipairs(cands) do
-    local t = c.target
-    local is_ambiguous_cand = skip_top_ambiguous
-      and t.fluid_id ~= nil
-      and (t.pref_score or 1) == top_pref
-      and (t.recent_rank or 0) == top_rank
-    if not is_ambiguous_cand then
-      if (not skip_top_ambiguous) or (t.fluid_id == nil) then
-        if not M.check_fluid_conflict(locked_fluid, t.fluid_id) then
-          if (not locked_fluid) and t.fluid_id then
-            locked_fluid = t.fluid_id
-          end
-          accepted[#accepted + 1] = c
-        end
-      end
-    end
-  end
-
+  local accepted = select_autoconnect_candidates(cands, source_fluid)
   if #accepted == 0 then
-    return false, locked_fluid, false
+    return false, source_fluid, false
   end
 
   local changed = false
-  local fluid_propagated = false
   local avail_cache = {}
   local free_build = M.player_has_free_build(player)
   local deltas = {}
+  local executed_peers = {}
 
   local function get_avail(item, qual)
     local k = inv.make_item_key(item, qual)
@@ -2954,56 +3034,12 @@ function M.autoconnect_underground_pipe(entity, player, recent_set, preferred_fl
   end
 
   for _, c in ipairs(accepted) do
-    local pe = c.target.entity
-    local pinfo = c.target.cfh_info
-    local pbit = c.target.peer_bit
-    if pe and pe.valid and pinfo and pbit then
-      local pw_new = compute_peer_opened_mask(pe, pinfo, pbit)
-      local p_sdir = (pinfo.kind == "gtu") and pe.direction or nil
-      local peer_ok = false
-      if is_gh then
-        if M.is_ghost(pe) then
-          local new_peer = M.replace_connector(pe, pinfo.tier, pinfo.kind, pw_new, p_sdir)
-          peer_ok = (new_peer ~= nil and new_peer.valid)
-        else
-          local _, q_ok = M.queue_connector_upgrade(pe, pinfo.tier, pinfo.kind, pw_new, player)
-          peer_ok = (q_ok == true)
-        end
-      elseif M.is_ghost(pe) then
-        local new_peer = M.replace_connector(pe, pinfo.tier, pinfo.kind, pw_new, p_sdir)
-        peer_ok = (new_peer ~= nil and new_peer.valid)
-      elseif M.needs_robot_job(player, pe) then
-        local _, q_ok = M.queue_connector_upgrade(pe, pinfo.tier, pinfo.kind, pw_new, player)
-        peer_ok = (q_ok == true)
-      else
-        local peer_item = shared.user_item_name(pinfo.tier, pinfo.kind)
-        local peer_qual = inv.entity_quality(pe)
-        local pw_old = M.get_connector_world_mask(pe)
-        local peer_extra = shared.item_cost(pinfo.kind, pw_new) - shared.item_cost(pinfo.kind, pw_old)
-        local can_peer = true
-        local pk = nil
-        if peer_extra > 0 and not free_build then
-          local avail_p
-          avail_p, pk = get_avail(peer_item, peer_qual)
-          can_peer = (avail_p >= peer_extra)
-        end
-        if can_peer then
-          M.cancel_connector_upgrade(pe, player)
-          local new_peer = M.replace_connector(pe, pinfo.tier, pinfo.kind, pw_new, p_sdir)
-          peer_ok = (new_peer ~= nil and new_peer.valid)
-          if peer_ok and peer_extra > 0 then
-            if pk then
-              avail_cache[pk] = avail_cache[pk] - peer_extra
-            end
-            M.add_delta(deltas, peer_item, -peer_extra, peer_qual)
-          end
-        end
-      end
+    local can_peer, plan = plan_peer_expansion(c, is_gh, player, entity.force, free_build, get_avail, avail_cache)
+    if can_peer and plan then
+      local peer_ok = execute_peer_plan(plan, player, deltas, free_build)
       if peer_ok then
         changed = true
-        if locked_fluid ~= nil and c.target.fluid_id == nil then
-          fluid_propagated = true
-        end
+        executed_peers[#executed_peers + 1] = c
       end
     end
   end
@@ -3012,7 +3048,26 @@ function M.autoconnect_underground_pipe(entity, player, recent_set, preferred_fl
     M.apply_cost_deltas(player, deltas)
   end
 
-  return changed, locked_fluid, fluid_propagated
+  local effective_locked_fluid = source_fluid
+  if not effective_locked_fluid then
+    for _, c in ipairs(executed_peers) do
+      if c.target and c.target.fluid_id then
+        effective_locked_fluid = c.target.fluid_id
+        break
+      end
+    end
+  end
+  local fluid_propagated = false
+  if effective_locked_fluid ~= nil then
+    for _, c in ipairs(executed_peers) do
+      if c.target and c.target.fluid_id == nil then
+        fluid_propagated = true
+        break
+      end
+    end
+  end
+
+  return changed, effective_locked_fluid, fluid_propagated
 end
 
 ---@param entity LuaEntity?
@@ -3164,7 +3219,8 @@ function M.apply_on_built(entity, player, cursor_info, replaced, recent_set, pre
       source_fluid = M.get_entity_fluid_id(entity)
     end
   end
-  local any_peer_mask, peers, locked_fluid = scan_autoconnect_directions(surface, pos, reach, source_fluid, self_cat, recent_set, preferred_fluid)
+  local actor_force = entity.force
+  local any_peer_mask, peers = scan_autoconnect_directions(surface, pos, reach, source_fluid, self_cat, recent_set, preferred_fluid, actor_force)
 
   local use_dir = (kind == "gtu") and entity.direction or nil
 
@@ -3173,26 +3229,26 @@ function M.apply_on_built(entity, player, cursor_info, replaced, recent_set, pre
     if not (new_e and new_e.valid) then
       return nil, nil, false
     end
-    local fluid_propagated = false
-    for _, pr in ipairs(peers) do
-      if locked_fluid ~= nil and pr.target.fluid_id == nil then
-        fluid_propagated = true
-      end
-      local pinfo = pr.target.cfh_info
-      local pbit = pr.target.peer_bit
-      if pr.target.need_open_peer and pr.target.entity and pr.target.entity.valid and pinfo and pbit then
-        local pe = pr.target.entity
-        local pw = compute_peer_opened_mask(pe, pinfo, pbit)
-        if M.is_ghost(pe) then
-          M.replace_connector(pe, pinfo.tier, pinfo.kind, pw, (pinfo.kind == "gtu") and pe.direction or nil)
-        else
-          M.queue_connector_upgrade(pe, pinfo.tier, pinfo.kind, pw, player)
+    local effective_locked_fluid = source_fluid
+    if not effective_locked_fluid then
+      for _, pr in ipairs(peers) do
+        if pr.target and pr.target.fluid_id then
+          effective_locked_fluid = pr.target.fluid_id
+          break
         end
-      elseif (not pr.target.is_cfh) and pr.target.needs_adapt and pr.target.entity and pr.target.entity.valid then
-        M.adapt_flow_control_side(pr.target.entity, shared.opposite_dir(pr.dir), self_cat, player)
       end
     end
-    return new_e, locked_fluid, fluid_propagated
+    local fluid_propagated = false
+    for _, pr in ipairs(peers) do
+      if effective_locked_fluid ~= nil and pr.target.fluid_id == nil then
+        fluid_propagated = true
+      end
+      local can_peer, plan = plan_peer_expansion(pr, true, player, actor_force, true)
+      if can_peer and plan then
+        execute_peer_plan(plan, player, nil, true, self_cat)
+      end
+    end
+    return new_e, effective_locked_fluid, fluid_propagated
   end
 
   -- Real player auto-build: respect available inventory budget for self AND peer expansions!
@@ -3227,46 +3283,13 @@ function M.apply_on_built(entity, player, cursor_info, replaced, recent_set, pre
     local cur_self_avail = avail_cache[self_key]
     local can_self = free_build or (cur_self_avail >= self_extra)
 
-    local peer_extra = 0
-    local peer_item = nil
-    local peer_qual = nil
-    local peer_key = nil
-    local can_peer = true
-    local peer_is_robot = false
-    local pinfo = pr.target.cfh_info
-    local pbit = pr.target.peer_bit
-    if pr.target.need_open_peer and pr.target.entity and pr.target.entity.valid and pinfo and pbit and not M.is_ghost(pr.target.entity) then
-      local pe = pr.target.entity
-      peer_is_robot = M.needs_robot_job(player, pe)
-      if not peer_is_robot then
-        peer_item = shared.user_item_name(pinfo.tier, pinfo.kind)
-        peer_qual = inv.entity_quality(pe)
-        local pw_old = M.get_connector_world_mask(pe)
-        local pw_new = compute_peer_opened_mask(pe, pinfo, pbit)
-        peer_extra = shared.item_cost(pinfo.kind, pw_new) - shared.item_cost(pinfo.kind, pw_old)
-        if peer_extra > 0 and not free_build then
-          local avail_p, pk = get_avail(peer_item, peer_qual)
-          peer_key = pk
-          if pk == self_key then
-            avail_p = avail_p - self_extra
-          end
-          can_peer = (avail_p >= peer_extra)
-        end
+    if can_self then
+      local can_peer, plan = plan_peer_expansion(pr, false, player, actor_force, free_build, get_avail, avail_cache, self_key, self_extra)
+      if can_peer then
+        accepted_wmask = cand_wmask
+        avail_cache[self_key] = avail_cache[self_key] - self_extra
+        accepted_peers[#accepted_peers + 1] = { pr = pr, plan = plan }
       end
-    end
-
-    if can_self and can_peer then
-      accepted_wmask = cand_wmask
-      avail_cache[self_key] = cur_self_avail - self_extra
-      if (not peer_is_robot) and peer_item and peer_extra > 0 then
-        local pk = peer_key or inv.make_item_key(peer_item, peer_qual)
-        avail_cache[pk] = get_avail(peer_item, peer_qual) - peer_extra
-      end
-      pr.peer_is_robot = peer_is_robot
-      pr.peer_item = peer_item
-      pr.peer_qual = peer_qual
-      pr.peer_extra = peer_extra
-      table.insert(accepted_peers, pr)
     end
   end
 
@@ -3281,34 +3304,27 @@ function M.apply_on_built(entity, player, cursor_info, replaced, recent_set, pre
   local deltas = {}
   M.add_delta(deltas, user_item, cpp_consumed_user - shared.item_cost(kind, accepted_wmask), self_qual)
 
+  local effective_locked_fluid = source_fluid
+  if not effective_locked_fluid then
+    for _, ap in ipairs(accepted_peers) do
+      if ap.pr.target and ap.pr.target.fluid_id then
+        effective_locked_fluid = ap.pr.target.fluid_id
+        break
+      end
+    end
+  end
   local fluid_propagated = false
-  for _, pr in ipairs(accepted_peers) do
-    if locked_fluid ~= nil and pr.target.fluid_id == nil then
+  for _, ap in ipairs(accepted_peers) do
+    if effective_locked_fluid ~= nil and ap.pr.target.fluid_id == nil then
       fluid_propagated = true
     end
-    if pr.target.need_open_peer and pr.target.entity and pr.target.entity.valid and not M.is_ghost(pr.target.entity) then
-      local pe = pr.target.entity
-      local pinfo = pr.target.cfh_info
-      local pw_new = compute_peer_opened_mask(pe, pinfo, pr.target.peer_bit)
-      local peer_ok = false
-      if pr.peer_is_robot then
-        local _, q_ok = M.queue_connector_upgrade(pe, pinfo.tier, pinfo.kind, pw_new, player)
-        peer_ok = (q_ok == true)
-      else
-        M.cancel_connector_upgrade(pe, player)
-        local new_peer = M.replace_connector(pe, pinfo.tier, pinfo.kind, pw_new, (pinfo.kind == "gtu") and pe.direction or nil)
-        peer_ok = (new_peer ~= nil and new_peer.valid)
-      end
-      if peer_ok and (not pr.peer_is_robot) and pr.peer_item and (pr.peer_extra or 0) > 0 then
-        M.add_delta(deltas, pr.peer_item, -pr.peer_extra, pr.peer_qual)
-      end
-    elseif (not pr.target.is_cfh) and pr.target.needs_adapt and pr.target.entity and pr.target.entity.valid then
-      M.adapt_flow_control_side(pr.target.entity, shared.opposite_dir(pr.dir), self_cat, player)
+    if ap.plan then
+      execute_peer_plan(ap.plan, player, deltas, free_build, self_cat)
     end
   end
 
   M.apply_cost_deltas(player, deltas)
-  return new_e, locked_fluid, fluid_propagated
+  return new_e, effective_locked_fluid, fluid_propagated
 end
 
 -- =========================================================================

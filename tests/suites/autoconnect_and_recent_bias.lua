@@ -603,6 +603,45 @@ table.insert(cases, {
   end,
 })
 
+table.insert(cases, {
+  name = "autoconnect_respects_force_and_updates_ghost_peers",
+  description = "Real autoconnect never mutates enemy force connectors and opens facing ghost peers",
+  run = function(ctx)
+    local surface = ctx.surface
+    local player = ctx.player
+    local t1_id = ctx.t1_id
+    local utu_item = shared.user_item_name(t1_id, "utu")
+    player.get_main_inventory().insert({ name = utu_item, count = 10 })
+
+    -- 1. Enemy force connector at east must NOT be modified
+    surface.create_entity({ name = shared.entity_name(t1_id, "utu", 0), position = { 4.5, 0.5 }, direction = D.north, force = "enemy" })
+    local e_force = ctx.sim_build(utu_item, { 0.5, 0.5 }, D.north)
+    local enemy_peer = core.find_connector_at(surface, { 4.5, 0.5 })
+    local force_ok = e_force ~= nil and e_force.valid and enemy_peer ~= nil and enemy_peer.valid
+      and core.get_connector_world_mask(enemy_peer) == 0
+      and core.get_connector_world_mask(e_force) == 0
+
+    -- 2. Ghost connector at east MUST be opened when real connector builds
+    surface.create_entity({ name = "entity-ghost", inner_name = shared.entity_name(t1_id, "utu", 0), position = { 4.5, 20.5 }, direction = D.north, force = "player" })
+    local e_real = ctx.sim_build(utu_item, { 0.5, 20.5 }, D.north)
+    local ghost_peer = core.find_connector_at(surface, { 4.5, 20.5 })
+    local ghost_ok = e_real ~= nil and e_real.valid and ghost_peer ~= nil and ghost_peer.valid
+      and core.is_ghost(ghost_peer)
+      and core.get_connector_world_mask(e_real) == 2
+      and core.get_connector_world_mask(ghost_peer) == 8
+
+    return (force_ok and ghost_ok), string.format(
+      "force=%s(e=%s,p=%s) ghost=%s(r=%s,g=%s)",
+      tostring(force_ok),
+      tostring(e_force and core.get_connector_world_mask(e_force)),
+      tostring(enemy_peer and core.get_connector_world_mask(enemy_peer)),
+      tostring(ghost_ok),
+      tostring(e_real and core.get_connector_world_mask(e_real)),
+      tostring(ghost_peer and core.get_connector_world_mask(ghost_peer))
+    )
+  end,
+})
+
 return {
   name = "autoconnect_and_recent_bias",
   description = "Auto-connect chaining, inline splits, m0 defaults, and recent-placement priority bias",
