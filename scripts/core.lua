@@ -267,6 +267,81 @@ function M.find_ug_entities_in_area(surface, area, expected_cat)
 end
 
 -- =========================================================================
+-- Underground terrain collision mask lookup (exported via mod-data)
+-- =========================================================================
+
+local UG_COLLISION_READY = false
+---@type table<string, string[]>
+local UG_COLLISION_BY_ENTITY = {}
+
+local function ensure_ug_collision_cache()
+  if UG_COLLISION_READY then return end
+  UG_COLLISION_READY = true
+  local md = prototypes and prototypes.mod_data and prototypes.mod_data["cfh-ug-collision-masks"] or nil
+  local data_tbl = md and md.data or nil
+  local by_ent = data_tbl and data_tbl["by_entity"] or nil
+  if type(by_ent) == "table" then
+    UG_COLLISION_BY_ENTITY = by_ent
+  end
+end
+
+---@param entity_name? string
+---@return string[]?
+function M.get_ug_collision_layers(entity_name)
+  if type(entity_name) ~= "string" then return nil end
+  ensure_ug_collision_cache()
+  local layers = UG_COLLISION_BY_ENTITY[entity_name]
+  if layers and #layers > 0 then
+    return layers
+  end
+  return nil
+end
+
+---@param tier_id string
+---@param kind CFH.ConnectorKind
+---@return string[]?
+function M.get_tier_ug_collision_layers(tier_id, kind)
+  return M.get_ug_collision_layers(shared.entity_name(tier_id, kind, 1))
+end
+
+---@param surface LuaSurface?
+---@param origin MapPosition
+---@param dir defines.direction
+---@param max_dist integer
+---@param layers? string[]
+---@return integer
+function M.max_clear_ug_distance(surface, origin, dir, max_dist, layers)
+  if (not layers) or (#layers == 0) or (not max_dist) or max_dist <= 1 then
+    return max_dist or 0
+  end
+  local ox = origin.x or origin[1]
+  local oy = origin.y or origin[2]
+  local vec = shared.DIR_VECTOR[dir]
+  if not (ox and oy and vec and surface and surface.valid) then
+    return max_dist
+  end
+  local x1, y1 = ox + vec.x, oy + vec.y
+  local x2, y2 = ox + vec.x * (max_dist - 1), oy + vec.y * (max_dist - 1)
+  local area = {
+    { math.min(x1, x2) - 0.1, math.min(y1, y2) - 0.1 },
+    { math.max(x1, x2) + 0.1, math.max(y1, y2) + 0.1 },
+  }
+  local tiles = surface.find_tiles_filtered({ area = area, collision_mask = layers })
+  if not tiles or #tiles == 0 then
+    return max_dist
+  end
+  local min_blocked = max_dist
+  for i = 1, #tiles do
+    local tpos = tiles[i].position
+    local step = math.floor((tpos.x + 0.5 - ox) * vec.x + (tpos.y + 0.5 - oy) * vec.y + 0.5)
+    if step >= 1 and step < min_blocked then
+      min_blocked = step
+    end
+  end
+  return min_blocked - 1
+end
+
+-- =========================================================================
 -- Basic lookup & fluid helpers
 -- =========================================================================
 
@@ -1204,19 +1279,22 @@ end
 ---@param use_planned? boolean
 ---@param skip_ghost_scan? boolean
 ---@param fluid_cache? CFH.FluidCache
+---@param collision_layers? string[]
 ---@return CFH.ScanOpposingResult?
-function M.scan_opposing_pipe(surface, origin, scan_dir, origin_reach, active_only, expected_cat, use_planned, skip_ghost_scan, fluid_cache)
+function M.scan_opposing_pipe(surface, origin, scan_dir, origin_reach, active_only, expected_cat, use_planned, skip_ghost_scan, fluid_cache, collision_layers)
   local ox = origin.x or origin[1]
   local oy = origin.y or origin[2]
   local vec = shared.DIR_VECTOR[scan_dir]
   if not (ox and oy and vec and surface and surface.valid) then return nil end
+  local eff_reach = M.max_clear_ug_distance(surface, origin, scan_dir, origin_reach, collision_layers)
+  if eff_reach <= 0 then return nil end
   local wanted_peer_dir = shared.opposite_dir(scan_dir)
   local scan_bit = shared.dir_to_bit(scan_dir)
   local peer_bit = shared.dir_to_bit(wanted_peer_dir)
-  local by_step = M.collect_strip_entities_by_step(surface, ox, oy, vec, origin_reach, expected_cat)
+  local by_step = M.collect_strip_entities_by_step(surface, ox, oy, vec, eff_reach, expected_cat)
   local blocked_cats = (expected_cat == nil) and {} or nil
 
-  for step = 1, origin_reach do
+  for step = 1, eff_reach do
     local ents = by_step[step]
     if ents then
       local hit = match_underground_port_in_list(ents, wanted_peer_dir, origin_reach, step, active_only, expected_cat, use_planned, skip_ghost_scan, fluid_cache, blocked_cats)
@@ -1446,8 +1524,9 @@ end
 ---@param fluid_cache? CFH.FluidCache
 ---@param ignore_tx? number
 ---@param ignore_ty? number
+---@param collision_layers? string[]
 ---@return boolean
-function M.is_perp_shadowed(surface, pos, axis_dir, held_reach, self_pref, self_rank, expected_cat, recent_set, active_fluid, fluid_cache, ignore_tx, ignore_ty)
+function M.is_perp_shadowed(surface, pos, axis_dir, held_reach, self_pref, self_rank, expected_cat, recent_set, active_fluid, fluid_cache, ignore_tx, ignore_ty, collision_layers)
   if ((not recent_set) and (not active_fluid)) or (not held_reach) or held_reach <= 1 then
     return false
   end
@@ -1458,13 +1537,17 @@ function M.is_perp_shadowed(surface, pos, axis_dir, held_reach, self_pref, self_
   if not (px and py and vec and surface and surface.valid) then
     return false
   end
+  local max_back = M.max_clear_ug_distance(surface, pos, back_dir, held_reach - 1, collision_layers)
+  if max_back <= 0 then
+    return false
+  end
 
   local dir_bit = shared.dir_to_bit(axis_dir)
   local back_bit = shared.dir_to_bit(back_dir)
   local sidx = surface.index
-  local by_step = M.collect_strip_entities_by_step(surface, px, py, vec, held_reach - 1, expected_cat)
+  local by_step = M.collect_strip_entities_by_step(surface, px, py, vec, max_back, expected_cat)
 
-  for dist = 1, held_reach - 1 do
+  for dist = 1, max_back do
     local ents = by_step[dist]
     local cx = px + vec.x * dist
     local cy = py + vec.y * dist
@@ -1488,7 +1571,7 @@ function M.is_perp_shadowed(surface, pos, axis_dir, held_reach, self_pref, self_
               if M.is_higher_priority_score(c_pref, c_rank, self_pref, self_rank) then
                 local port_usable = not shared.has_bit(M.get_connected_underground_mask(cand), dir_bit)
                 if not port_usable then
-                  local cp = M.scan_opposing_pipe(surface, cand.position, axis_dir, c_reach, true, expected_cat, true, false, fluid_cache)
+                  local cp = M.scan_opposing_pipe(surface, cand.position, axis_dir, c_reach, true, expected_cat, true, false, fluid_cache, collision_layers)
                   port_usable = M.is_span_endpoint_split_eligible(c_rank, c_fluid, cp and cp.entity, cp and cp.fluid_id, sidx, recent_set, active_fluid)
                 end
                 if dist < math.min(c_reach, held_reach) and port_usable then
@@ -1510,7 +1593,7 @@ function M.is_perp_shadowed(surface, pos, axis_dir, held_reach, self_pref, self_
                   if M.is_higher_priority_score(c_pref, c_rank, self_pref, self_rank) then
                     local port_usable = not shared.has_bit(M.get_connected_underground_mask(cand), dir_bit)
                     if not port_usable then
-                      local cp = M.scan_opposing_pipe(surface, cand.position, axis_dir, c_reach, true, expected_cat, true, false, fluid_cache)
+                      local cp = M.scan_opposing_pipe(surface, cand.position, axis_dir, c_reach, true, expected_cat, true, false, fluid_cache, collision_layers)
                       port_usable = M.is_span_endpoint_split_eligible(c_rank, c_fluid, cp and cp.entity, cp and cp.fluid_id, sidx, recent_set, active_fluid)
                     end
                     if port_usable then
@@ -1661,12 +1744,15 @@ end
 ---@param preferred_fluid? string
 ---@param fluid_cache? CFH.FluidCache
 ---@param expected_force? ForceID
+---@param collision_layers? string[]
 ---@return CFH.AutoconnectTarget?
-function M.scan_autoconnect_target(surface, origin, scan_dir, origin_reach, source_fluid, expected_cat, recent_set, preferred_fluid, fluid_cache, expected_force)
+function M.scan_autoconnect_target(surface, origin, scan_dir, origin_reach, source_fluid, expected_cat, recent_set, preferred_fluid, fluid_cache, expected_force, collision_layers)
   local ox = origin.x or origin[1]
   local oy = origin.y or origin[2]
   local vec = shared.DIR_VECTOR[scan_dir]
   if not (ox and oy and vec and surface and surface.valid) then return nil end
+  local eff_reach = M.max_clear_ug_distance(surface, origin, scan_dir, origin_reach, collision_layers)
+  if eff_reach <= 0 then return nil end
   local origin_tx, origin_ty = math.floor(ox), math.floor(oy)
   local opp_dir = shared.opposite_dir(scan_dir)
   local opp_bit = shared.dir_to_bit(opp_dir)
@@ -1686,8 +1772,8 @@ function M.scan_autoconnect_target(surface, origin, scan_dir, origin_reach, sour
     end
   end
 
-  local by_step = M.collect_strip_entities_by_step(surface, ox, oy, vec, origin_reach, expected_cat)
-  for step = 1, origin_reach do
+  local by_step = M.collect_strip_entities_by_step(surface, ox, oy, vec, eff_reach, expected_cat)
+  for step = 1, eff_reach do
     local ents = by_step[step]
     if ents then
       local p = { x = ox + vec.x * step, y = oy + vec.y * step }
@@ -1715,7 +1801,7 @@ function M.scan_autoconnect_target(surface, origin, scan_dir, origin_reach, sour
               if has_opp then
                 stop_ray = true
                 if (not conflict) and step <= math.min(origin_reach, peer_reach) then
-                  local closer = M.scan_opposing_pipe(surface, p, opp_dir, peer_reach, true, expected_cat or peer_cat, true, false, fluid_cache)
+                  local closer = M.scan_opposing_pipe(surface, p, opp_dir, peer_reach, true, expected_cat or peer_cat, true, false, fluid_cache, collision_layers)
                   local shadowed = closer and (not closer.needs_adapt) and closer.distance and closer.distance < step
                   local is_mid_span = (not shadowed) and shared.has_bit(M.get_connected_underground_mask(e), opp_bit)
                   local allow_split = M.is_span_endpoint_split_eligible(
@@ -1753,8 +1839,8 @@ function M.scan_autoconnect_target(surface, origin, scan_dir, origin_reach, sour
                 and ((not expected_force) or e.force == expected_force) then
                 local peer_pref = M.fluid_preference_score(peer_fluid, eff_preferred)
                 local p_cat = expected_cat or peer_cat
-                local perp_shadowed = M.is_perp_shadowed(surface, p, opp_dir, origin_reach, peer_pref, recent_rank, p_cat, recent_set, eff_preferred, fluid_cache, origin_tx, origin_ty)
-                  or M.is_perp_shadowed(surface, p, scan_dir, origin_reach, peer_pref, recent_rank, p_cat, recent_set, eff_preferred, fluid_cache, origin_tx, origin_ty)
+                local perp_shadowed = M.is_perp_shadowed(surface, p, opp_dir, origin_reach, peer_pref, recent_rank, p_cat, recent_set, eff_preferred, fluid_cache, origin_tx, origin_ty, collision_layers)
+                  or M.is_perp_shadowed(surface, p, scan_dir, origin_reach, peer_pref, recent_rank, p_cat, recent_set, eff_preferred, fluid_cache, origin_tx, origin_ty, collision_layers)
                 if not perp_shadowed then
                   consider({
                     entity = e,
@@ -1780,7 +1866,7 @@ function M.scan_autoconnect_target(surface, origin, scan_dir, origin_reach, sour
               local peer_fluid = can_use_peer and M.get_entity_fluid_id(e, false, fluid_cache) or nil
               if can_use_peer and (not M.check_fluid_conflict(source_fluid, peer_fluid)) and step <= math.min(origin_reach, peer_reach) then
                 local opp_bit_noncfh = shared.dir_to_bit(opp_dir)
-                local closer = M.scan_opposing_pipe(surface, p, opp_dir, peer_reach, true, expected_cat, true, false, fluid_cache)
+                local closer = M.scan_opposing_pipe(surface, p, opp_dir, peer_reach, true, expected_cat, true, false, fluid_cache, collision_layers)
                 local shadowed = closer and (not closer.needs_adapt) and closer.distance and closer.distance < step
                 local is_mid_span = (not shadowed) and shared.has_bit(M.get_connected_underground_mask(e), opp_bit_noncfh)
                 local allow_split = M.is_span_endpoint_split_eligible(
@@ -2472,11 +2558,12 @@ function M.mutate_entity(entity, toggle_world_bit, player)
   local peer_mutation = nil
   local adapt_peer = nil
 
+  local self_layers = M.get_tier_ug_collision_layers(info.tier, info.kind)
   if toggling_on then
     -- Autopair only with a fluid-compatible peer (and skip incompatible perpendicular connectors);
     -- opening `entity`'s own `toggle_world_bit` stays allowed so manual pairing works if needed.
     local self_fluid = M.get_planned_fluid_id(entity)
-    local target = M.scan_autoconnect_target(entity.surface, entity.position, toggle_dir, reach, self_fluid, self_cat, nil, nil, nil, entity.force)
+    local target = M.scan_autoconnect_target(entity.surface, entity.position, toggle_dir, reach, self_fluid, self_cat, nil, nil, nil, entity.force, self_layers)
     if target and target.entity and target.entity.valid then
       if target.is_cfh and target.need_open_peer then
         local pe = target.entity
@@ -2688,13 +2775,14 @@ end
 ---@param recent_set? table<string, integer>
 ---@param preferred_fluid? string
 ---@param expected_force? ForceID
+---@param collision_layers? string[]
 ---@return CFH.BitMask, CFH.AutoconnectCandidate[], string?
-local function scan_autoconnect_directions(surface, pos, reach, source_fluid, self_cat, recent_set, preferred_fluid, expected_force)
+local function scan_autoconnect_directions(surface, pos, reach, source_fluid, self_cat, recent_set, preferred_fluid, expected_force, collision_layers)
   local fluid_cache = { by_uid = {}, by_seg = {} }
   local cands = {}
   local had_cand_dir = {}
   for idx, dir in ipairs(shared.DIR_ORDER) do
-    local target = M.scan_autoconnect_target(surface, pos, dir, reach, source_fluid, self_cat, recent_set, preferred_fluid, fluid_cache, expected_force)
+    local target = M.scan_autoconnect_target(surface, pos, dir, reach, source_fluid, self_cat, recent_set, preferred_fluid, fluid_cache, expected_force, collision_layers)
     if target then
       had_cand_dir[dir] = true
       table.insert(cands, {
@@ -2716,7 +2804,7 @@ local function scan_autoconnect_directions(surface, pos, reach, source_fluid, se
     for _, dir in ipairs(shared.DIR_ORDER) do
       local bit = shared.dir_to_bit(dir)
       if not shared.has_bit(wmask, bit) then
-        local rescan = M.scan_autoconnect_target(surface, pos, dir, reach, locked_fluid, self_cat, recent_set, locked_fluid, fluid_cache, expected_force)
+        local rescan = M.scan_autoconnect_target(surface, pos, dir, reach, locked_fluid, self_cat, recent_set, locked_fluid, fluid_cache, expected_force, collision_layers)
         if rescan and (not M.check_fluid_conflict(locked_fluid, rescan.fluid_id))
           and (had_cand_dir[dir] or rescan.fluid_id == locked_fluid) then
           wmask = shared.set_bit(wmask, bit)
@@ -2746,7 +2834,8 @@ function M.compute_projected_mask(surface, pos, tier_id, kind, build_dir, recent
     source_fluid = M.get_adjacent_surface_fluid(surface, pos, build_dir, self_cat)
   end
 
-  local wmask, peers = scan_autoconnect_directions(surface, pos, reach, source_fluid, self_cat, recent_set, preferred_fluid, expected_force)
+  local collision_layers = M.get_tier_ug_collision_layers(tier_id, kind)
+  local wmask, peers = scan_autoconnect_directions(surface, pos, reach, source_fluid, self_cat, recent_set, preferred_fluid, expected_force, collision_layers)
 
   -- Conservative m0 fallback when no safe guided connection is found
   return wmask, peers
@@ -2952,6 +3041,7 @@ function M.autoconnect_underground_pipe(entity, player, recent_set, preferred_fl
   local is_mirrored = (entity.mirroring == true)
   local conn_mask = (not is_gh) and M.get_connected_underground_mask(entity) or 0
   local fluid_cache = { by_uid = {}, by_seg = {} }
+  local ug_layers = M.get_ug_collision_layers(ename)
   local source_fluid = get_ug_pipe_surface_fluid(entity, ports[1].cat, fluid_cache)
 
   local seen_dirs = {}
@@ -2969,7 +3059,7 @@ function M.autoconnect_underground_pipe(entity, player, recent_set, preferred_fl
         local already_has_open = false
         for ci = 1, #cats do
           local cat = cats[ci]
-          local hit = M.scan_opposing_pipe(surface, pos, world_dir, reach, true, cat, true, false, fluid_cache)
+          local hit = M.scan_opposing_pipe(surface, pos, world_dir, reach, true, cat, true, false, fluid_cache, ug_layers)
           if hit and hit.in_range and hit.has_port and (not hit.needs_adapt)
             and (not M.check_fluid_conflict(source_fluid, hit.fluid_id)) then
             already_has_open = true
@@ -2979,7 +3069,7 @@ function M.autoconnect_underground_pipe(entity, player, recent_set, preferred_fl
         if not already_has_open then
           local best_target = nil
           for ci = 1, #cats do
-            local t = M.scan_autoconnect_target(surface, pos, world_dir, reach, source_fluid, cats[ci], recent_set, preferred_fluid, fluid_cache, entity.force)
+            local t = M.scan_autoconnect_target(surface, pos, world_dir, reach, source_fluid, cats[ci], recent_set, preferred_fluid, fluid_cache, entity.force, ug_layers)
             if t then
               if (not best_target)
                 or M.is_higher_priority_score(t.pref_score or 1, t.recent_rank or 0, best_target.pref_score or 1, best_target.recent_rank or 0)
@@ -3220,7 +3310,8 @@ function M.apply_on_built(entity, player, cursor_info, replaced, recent_set, pre
     end
   end
   local actor_force = entity.force
-  local any_peer_mask, peers = scan_autoconnect_directions(surface, pos, reach, source_fluid, self_cat, recent_set, preferred_fluid, actor_force)
+  local collision_layers = M.get_tier_ug_collision_layers(tier_id, kind)
+  local any_peer_mask, peers = scan_autoconnect_directions(surface, pos, reach, source_fluid, self_cat, recent_set, preferred_fluid, actor_force, collision_layers)
 
   local use_dir = (kind == "gtu") and entity.direction or nil
 

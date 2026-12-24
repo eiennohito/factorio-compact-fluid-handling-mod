@@ -454,6 +454,7 @@
 ---@field is_ug_pipe? boolean
 ---@field ug_pipe_autoconnect? boolean
 ---@field ug_pipe_name? string
+---@field ug_collision_layers? string[]
 ---@field parsed? CFH.ParsedItem
 ---@field fc? CFH.FlowControlItemSpec
 

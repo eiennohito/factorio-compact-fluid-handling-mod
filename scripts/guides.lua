@@ -130,6 +130,7 @@ function M.get_held_connector(player)
       kind = parsed.kind,
       reach = shared.tier_distance(parsed.tier, parsed.kind),
       category = shared.tier_connection_category(parsed.tier),
+      ug_collision_layers = core.get_tier_ug_collision_layers(parsed.tier, parsed.kind),
       parsed = parsed,
     }
   end
@@ -144,6 +145,7 @@ function M.get_held_connector(player)
       reach = fc.distance,
       category = (not cross_tier) and shared.tier_connection_category(fc.tier) or nil,
       is_flow_control = true,
+      ug_collision_layers = core.get_ug_collision_layers(fc.real or held_name),
       parsed = nil,
     }
   end
@@ -163,6 +165,7 @@ function M.get_held_connector(player)
         is_ug_pipe = true,
         ug_pipe_autoconnect = core.is_ug_pipe_autoconnect_enabled(player),
         ug_pipe_name = real_ptg_name,
+        ug_collision_layers = core.get_ug_collision_layers(real_ptg_name),
         parsed = nil,
       }
     end
@@ -355,6 +358,28 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
   local view_max_ty = floor(view_max_y)
 
   local grid = {}
+  local blocked_tiles = nil
+  local ug_layers = held.ug_collision_layers
+  if ug_layers and #ug_layers > 0 then
+    local function add_blocked_tiles(area)
+      local tiles = surface.find_tiles_filtered({ area = area, collision_mask = ug_layers })
+      if tiles and #tiles > 0 then
+        blocked_tiles = blocked_tiles or {}
+        for ti = 1, #tiles do
+          local tp = tiles[ti].position
+          blocked_tiles[tp.y * GRID_STRIDE + (tp.x + GRID_TX_OFF)] = true
+        end
+      end
+    end
+    if axis_filter then
+      local ftx = axis_filter.tx
+      local fty = axis_filter.ty
+      add_blocked_tiles({ { cx - extent, fty + 0.01 }, { cx + extent, fty + 0.99 } })
+      add_blocked_tiles({ { ftx + 0.01, cy - extent }, { ftx + 0.99, cy + extent } })
+    else
+      add_blocked_tiles({ { cx - extent, cy - extent }, { cx + extent, cy + extent } })
+    end
+  end
   local view_recs = {}
   local view_n = 0
 
@@ -544,6 +569,9 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
     local k = rec.gk
     for dist = 1, max_dist do
       k = k + sk
+      if blocked_tiles and blocked_tiles[k] then
+        return nil
+      end
       local cand = grid[k]
       while cand do
         if cand.is_cfh then
@@ -605,6 +633,9 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
 
     for dist = 1, max_d do
       k = k + sk
+      if blocked_tiles and blocked_tiles[k] then
+        return false
+      end
       local cand = grid[k]
       while cand do
         if cand.is_cfh then
@@ -659,6 +690,9 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
 
     for dist = 1, max_d do
       k = k + sk
+      if blocked_tiles and blocked_tiles[k] then
+        return false
+      end
       local cand = grid[k]
       while cand do
         local has_dir, has_back, c_reach
@@ -709,6 +743,10 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
           break
         end
         k = k + sk
+        if blocked_tiles and blocked_tiles[k] then
+          if dist - 1 < limit then limit = dist - 1 end
+          break
+        end
         local cand = grid[k]
         if cand then
           local stop_scan = false
@@ -750,6 +788,10 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
         break
       end
       k = k + sk
+      if blocked_tiles and blocked_tiles[k] then
+        if dist - 1 < limit then limit = dist - 1 end
+        break
+      end
       local cand = grid[k]
       if cand then
         local stop_scan = false

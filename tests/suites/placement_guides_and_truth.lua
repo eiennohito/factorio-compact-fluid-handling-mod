@@ -1061,6 +1061,75 @@ table.insert(cases, {
   end,
 })
 
+table.insert(cases, {
+  name = "space_age_terrain_collision_and_guide_heating",
+  description = "Underground collision masks block autoconnect and clip guide rays across lava and empty space, and guide prototypes omit heating_energy",
+  run = function(ctx)
+    local guide_ok = true
+    local sample_guide = shared.guide_ray_name(ctx.t1_id, 1)
+    local gp = prototypes.entity[sample_guide]
+    if gp and gp.heating_energy ~= nil and gp.heating_energy > 0 then
+      guide_ok = false
+    end
+
+    if not script.active_mods["space-age"] then
+      return guide_ok, string.format("guide_heat_ok=%s (no space-age)", tostring(guide_ok))
+    end
+
+    local surface = ctx.surface
+    local player = ctx.player
+    local t1_id = ctx.t1_id
+    local utu_item = shared.user_item_name(t1_id, "utu")
+    local self_cat = shared.tier_connection_category(t1_id)
+    local reach = shared.tier_distance(t1_id, "utu")
+    local layers = core.get_tier_ug_collision_layers(t1_id, "utu")
+    local layers_ok = (layers ~= nil and #layers > 0)
+
+    local inv = player.get_main_inventory()
+    inv.insert({ name = utu_item, count = 10 })
+
+    local function check_blocking_tile(tile_name, y_off)
+      if not prototypes.tile[tile_name] then
+        return true
+      end
+      local orig_tile = surface.get_tile(2, y_off).name
+      surface.set_tiles({ { name = tile_name, position = { 2, y_off } } }, false)
+      local peer = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 5), position = { 4.5, y_off + 0.5 }, direction = D.north, force = "player" })
+      local inv_before = inv.get_item_count(utu_item)
+      local e = ctx.sim_build(utu_item, { 0.5, y_off + 0.5 }, D.north)
+      local peer_after = core.find_connector_at(surface, { 4.5, y_off + 0.5 })
+      local held_utu = {
+        tier = t1_id,
+        kind = "utu",
+        reach = reach,
+        category = self_cat,
+        ug_collision_layers = layers,
+      }
+      local specs = guides.build_dummy_specs(surface, { x = 0.5, y = y_off + 0.5 }, held_utu, 12)
+      local d_peer = ctx.specs_for(specs, { x = 4.5, y = y_off + 0.5 })
+      local conn_cnt = ctx.count_connected_underground(e)
+      surface.set_tiles({ { name = orig_tile, position = { 2, y_off } } }, false)
+      local blocked_ok = e ~= nil and e.valid
+        and peer ~= nil and peer_after ~= nil and peer_after.valid
+        and core.get_connector_world_mask(e) == 0
+        and core.get_connector_world_mask(peer_after) == 5
+        and conn_cnt == 0
+        and (inv.get_item_count(utu_item) == inv_before - 1)
+        and (d_peer[D.west] == nil or d_peer[D.west] <= 1)
+      return blocked_ok
+    end
+
+    local lava_ok = check_blocking_tile("lava", 60)
+    local space_ok = check_blocking_tile("empty-space", 80)
+
+    local ok = guide_ok and layers_ok and lava_ok and space_ok
+    return ok, string.format(
+      "guide_heat=%s layers=%s lava=%s space=%s",
+      tostring(guide_ok), tostring(layers_ok), tostring(lava_ok), tostring(space_ok)
+    )
+  end,
+})
+
 return {
   name = "placement_guides_and_truth",
   description = "Guide ray prototypes, dummy lifecycle/reuse, A/K-L-M/X shadowing, Voronoi clipping, and Guide Truth Contract",

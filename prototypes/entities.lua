@@ -2,6 +2,7 @@
 
 local shared = require("shared")
 local sprites = require("prototypes.sprites")
+local guide_factory = require("prototypes.guide_factory")
 
 local D = defines.direction
 local DIR_LIST = { D.north, D.east, D.south, D.west }
@@ -79,68 +80,6 @@ end
 ---@return table[]
 local function build_furnace_pipe_connections(kind, local_mask, ug_distance, ug_category, normal_category)
   return build_pipe_connections(kind, local_mask, ug_distance, ug_category, normal_category, "input-output")
-end
-
----@param gname string
----@param base_ptg table
----@param reach integer
----@param volume? number
----@param order_str? string
----@param guide_cat? string
----@return table
-local function make_guide_entity(gname, base_ptg, reach, volume, order_str, guide_cat)
-  local guide = util.table.deepcopy(base_ptg)
-  guide.name = gname
-  guide.icons = util.table.deepcopy(base_ptg.icons)
-  guide.icon = base_ptg.icon
-  guide.icon_size = base_ptg.icon_size
-  guide.localised_name = { "entity-name.cfh-guide" }
-  guide.flags = {
-    "not-selectable-in-game",
-    "not-blueprintable",
-    "not-deconstructable",
-    "not-on-map",
-    "hide-alt-info",
-    "not-flammable",
-    "not-repairable",
-    "not-upgradable",
-    "not-in-kill-statistics",
-    "placeable-off-grid",
-  }
-  guide.hidden = true
-  guide.hidden_in_factoriopedia = true
-  guide.minable = nil
-  guide.placeable_by = nil
-  guide.next_upgrade = nil
-  guide.fast_replaceable_group = nil
-  guide.factoriopedia_alternative = nil
-  guide.deconstruction_alternative = nil
-  guide.subgroup = "other"
-  guide.corpse = nil
-  guide.dying_explosion = nil
-  guide.collision_box = { { -0.1, -0.1 }, { 0.1, 0.1 } }
-  guide.collision_mask = { layers = {} }
-  guide.selection_box = nil
-  guide.pictures = nil
-  guide.visualization = nil
-  guide.disabled_visualization = nil
-  guide.underground_sprite = nil
-  guide.frozen_patch = nil
-  guide.draw_fluid_icon_override = false
-  guide.circuit_connector = nil
-  guide.circuit_wire_max_distance = 0
-  guide.created_smoke = nil
-  if HAS_SE then
-    guide.se_allow_in_space = true
-  end
-  guide.fluid_box = {
-    volume = volume or 100,
-    pipe_connections = build_pipe_connections("utu", 1, reach, guide_cat or "cfh-guide"),
-  }
-  if order_str then
-    guide.order = order_str
-  end
-  return guide
 end
 
 local SIBLINGS_BY_KIND = { gtu = {}, utu = {} }
@@ -509,17 +448,17 @@ do
       local max_d = shared.tier_max_reach(tier.id)
       for d = 1, max_d do
         local order_str = guide_prefix and ((tier.order or tier.id) .. "-z-guide-" .. tostring(d)) or nil
-        table.insert(guide_entities, make_guide_entity(shared.guide_ray_name(tier.id, d), src, d, tier.volume, order_str, gcat))
+        table.insert(guide_entities, guide_factory.make_guide_entity(shared.guide_ray_name(tier.id, d), src, d, tier.volume, order_str, gcat))
       end
     end
     for d = 1, shared.MAX_CFH_REACH do
       local order_str = guide_prefix and (guide_prefix .. "-z-guide-" .. tostring(d)) or nil
-      table.insert(guide_entities, make_guide_entity(shared.guide_ray_name(nil, d), base_ptg, d, 100, order_str, "cfh-guide"))
+      table.insert(guide_entities, guide_factory.make_guide_entity(shared.guide_ray_name(nil, d), base_ptg, d, 100, order_str, "cfh-guide"))
     end
   else
     for d = 1, shared.MAX_CFH_REACH do
       local order_str = guide_prefix and (guide_prefix .. "-z-guide-" .. tostring(d)) or nil
-      table.insert(guide_entities, make_guide_entity(shared.guide_ray_name(nil, d), base_ptg, d, 100, order_str, "cfh-guide"))
+      table.insert(guide_entities, guide_factory.make_guide_entity(shared.guide_ray_name(nil, d), base_ptg, d, 100, order_str, "cfh-guide"))
     end
   end
   data:extend(guide_entities)

@@ -4,6 +4,7 @@
 local compat = require("compat.init")
 local shared = require("shared")
 local sprites = require("prototypes.sprites")
+local guide_factory = require("prototypes.guide_factory")
 
 for _, tier in ipairs(shared.TIERS) do
   local src = data.raw.item[tier.regular_pipe_item] or data.raw.item["pipe"]
@@ -829,7 +830,6 @@ end
 -- =========================================================================
 
 do
-  local HAS_SE = (mods and mods["space-exploration"] ~= nil)
   local hidden_prefix = (shared.PACK_CONFIG.defaults.guide_order_prefix == "cube") and "cube-" or ""
 
   ---@param flags? string[]
@@ -1011,68 +1011,8 @@ do
           and (shared.MOD_PREFIX .. "guide-" .. ginfo.tier_id .. "-d" .. tostring(d))
           or (shared.MOD_PREFIX .. "guide-d" .. tostring(d))
         if not (data.raw["pipe-to-ground"] and data.raw["pipe-to-ground"][gname]) then
-          local guide = util.table.deepcopy(src)
-          guide.name = gname
-          guide.icons = util.table.deepcopy(src.icons)
-          guide.icon = src.icon
-          guide.icon_size = src.icon_size
-          guide.localised_name = { "entity-name.cfh-guide" }
-          guide.flags = {
-            "not-selectable-in-game",
-            "not-blueprintable",
-            "not-deconstructable",
-            "not-on-map",
-            "hide-alt-info",
-            "not-flammable",
-            "not-repairable",
-            "not-upgradable",
-            "not-in-kill-statistics",
-            "placeable-off-grid",
-          }
-          guide.hidden = true
-          guide.hidden_in_factoriopedia = true
-          guide.minable = nil
-          guide.placeable_by = nil
-          guide.next_upgrade = nil
-          guide.fast_replaceable_group = nil
-          guide.factoriopedia_alternative = nil
-          guide.deconstruction_alternative = nil
-          guide.subgroup = "other"
-          guide.corpse = nil
-          guide.dying_explosion = nil
-          guide.collision_box = { { -0.1, -0.1 }, { 0.1, 0.1 } }
-          guide.collision_mask = { layers = {} }
-          guide.selection_box = nil
-          guide.pictures = nil
-          guide.visualization = nil
-          guide.disabled_visualization = nil
-          guide.underground_sprite = nil
-          guide.frozen_patch = nil
-          guide.draw_fluid_icon_override = false
-          guide.circuit_connector = nil
-          guide.circuit_wire_max_distance = 0
-          guide.created_smoke = nil
-          guide.heating_energy = nil
-          if HAS_SE then
-            guide.se_allow_in_space = true
-          end
-          guide.fluid_box = {
-            volume = ginfo.volume or 100,
-            pipe_connections = {
-              {
-                connection_type = "underground",
-                direction = defines.direction.north,
-                position = { 0, 0 },
-                max_underground_distance = d,
-                hide_connection_info = true,
-                connection_category = gcat,
-              },
-            },
-          }
-          if guide_prefix then
-            guide.order = (ginfo.order_base or guide_prefix) .. "-z-guide-" .. tostring(d)
-          end
-          table.insert(to_extend, guide)
+          local order_str = guide_prefix and ((ginfo.order_base or guide_prefix) .. "-z-guide-" .. tostring(d)) or nil
+          table.insert(to_extend, guide_factory.make_guide_entity(gname, src, d, ginfo.volume or 100, order_str, gcat))
         end
       end
     end
@@ -1084,3 +1024,53 @@ do
 end
 
 compat.run_hook("on_data_final_fixes", { shared = shared, sprites = sprites })
+
+-- Export non-empty underground_collision_mask layers to runtime via mod-data
+-- (PipeConnectionDefinition.underground_collision_mask is not exposed in runtime API).
+do
+  local by_entity = {}
+  local function collect_layers_from_fb(fb, seen)
+    if not (fb and fb.pipe_connections) then return end
+    for _, pc in ipairs(fb.pipe_connections) do
+      if pc.connection_type == "underground" and pc.underground_collision_mask and pc.underground_collision_mask.layers then
+        for layer_name, enabled in pairs(pc.underground_collision_mask.layers) do
+          if enabled and type(layer_name) == "string" then
+            seen[layer_name] = true
+          end
+        end
+      end
+    end
+  end
+  for _, etype in ipairs({ "pipe-to-ground", "valve", "pump", "storage-tank", "furnace" }) do
+    local tbl = data.raw[etype]
+    if tbl then
+      for ename, proto in pairs(tbl) do
+        local seen = {}
+        if proto.fluid_box then
+          collect_layers_from_fb(proto.fluid_box, seen)
+        end
+        if proto.fluid_boxes then
+          for _, fb in ipairs(proto.fluid_boxes) do
+            collect_layers_from_fb(fb, seen)
+          end
+        end
+        if next(seen) ~= nil then
+          local arr = {}
+          for layer_name in pairs(seen) do
+            arr[#arr + 1] = layer_name
+          end
+          table.sort(arr)
+          by_entity[ename] = arr
+        end
+      end
+    end
+  end
+  data:extend({
+    {
+      type = "mod-data",
+      name = "cfh-ug-collision-masks",
+      data_type = "cfh-ug-collision-masks",
+      data = { by_entity = by_entity },
+    },
+  })
+end
