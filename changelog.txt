@@ -1,4 +1,12 @@
 ---------------------------------------------------------------------------------------------------
+Version: 1.0.4
+Date: 2026-12-25
+  Features:
+    - Added placement alignment guides when holding vanilla or modded underground pipes (pipe-to-ground), showing reachable compatible connectors and honoring the underground pipe auto-connect setting, tier isolation, and fluid context.
+    - Activating a connector or underground pipe while hovering an already-built pipeline with live fluid contents now softly biases auto-connect and placement guides toward that fluid without overwriting an active fluid context.
+  Bugfixes:
+    - Fixed auto-connect underconnecting matching-fluid mid-spans or perpendicular crossings when placing without cursor fluid context: once a connector locks onto a fluid in one direction, remaining directions are now re-evaluated against that fluid.
+---------------------------------------------------------------------------------------------------
 Version: 1.0.3
 Date: 2026-12-24
   Bugfixes:
