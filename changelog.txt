@@ -1,4 +1,9 @@
 ---------------------------------------------------------------------------------------------------
+Version: 1.0.5
+Date: 2026-12-25
+  Bugfixes:
+    - Fixed a startup prototype error ("next_upgrade can't be set when flag 'not-upgradable' is set") on hidden underground pump gauges (cfh-ug-pump-gauge-*) when Configurable Valves is enabled alongside mods that make storage-tank upgradable (such as Bob's Logistics).
+---------------------------------------------------------------------------------------------------
 Version: 1.0.4
 Date: 2026-12-25
   Features:
