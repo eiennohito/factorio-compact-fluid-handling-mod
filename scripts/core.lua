@@ -713,6 +713,66 @@ function M.get_entity_fluid_id(entity, skip_ghost_scan, fluid_cache)
   return nil
 end
 
+local LIVE_PIPELINE_TYPES = {
+  ["pipe"] = true,
+  ["pipe-to-ground"] = true,
+  ["valve"] = true,
+  ["pump"] = true,
+  ["storage-tank"] = true,
+}
+
+---@param entity LuaEntity?
+---@return string?
+function M.get_live_pipeline_fluid(entity)
+  if not (entity and entity.valid) then return nil end
+  if entity.type == "entity-ghost" or not LIVE_PIPELINE_TYPES[entity.type] then return nil end
+  if shared.is_transient_entity(entity.name) then return nil end
+  local cnt = entity.fluids_count
+  if not cnt or cnt == 0 then return nil end
+
+  local found = nil
+  for i = 1, cnt do
+    local fname = nil
+    local f = entity.get_fluid(i)
+    if f and f.name and (f.amount or 0) > 0 then
+      fname = f.name
+    elseif entity.has_fluid_segment(i) then
+      local sf = entity.get_fluid_segment_fluid(i)
+      if sf and sf.name and (sf.amount or 0) > 0 then
+        fname = sf.name
+      end
+    end
+    if fname then
+      if found and found ~= fname then
+        return nil
+      end
+      found = fname
+    end
+  end
+  return found
+end
+
+---@param player LuaPlayer?
+---@param held CFH.HeldConnector?
+---@param prev_key? string | false
+function M.update_cursor_fluid_on_cursor_change(player, held, prev_key)
+  if not (player and player.valid and player.index) then return end
+  storage.cursor_fluid = storage.cursor_fluid or {}
+  storage.cursor_tier = storage.cursor_tier or {}
+  if (not held) or (storage.cursor_tier[player.index] and storage.cursor_tier[player.index] ~= held.tier) then
+    storage.cursor_fluid[player.index] = nil
+  end
+  local prev_was_proxy = (type(prev_key) == "string") and (prev_key:find("%-cursor@", 1) ~= nil)
+  if held and storage.cursor_fluid[player.index] == nil and (not prev_was_proxy)
+    and ((held.parsed ~= nil and held.parsed.is_auto) or held.is_ug_pipe) then
+    local hovered_fluid = M.get_live_pipeline_fluid(player.selected)
+    if hovered_fluid then
+      storage.cursor_fluid[player.index] = hovered_fluid
+    end
+  end
+  storage.cursor_tier[player.index] = held and held.tier or nil
+end
+
 ---@param entity LuaEntity?
 ---@return number
 function M.get_health_ratio(entity)
@@ -2561,9 +2621,11 @@ end
 local function scan_autoconnect_directions(surface, pos, reach, source_fluid, self_cat, recent_set, preferred_fluid)
   local fluid_cache = { by_uid = {}, by_seg = {} }
   local cands = {}
+  local had_cand_dir = {}
   for idx, dir in ipairs(shared.DIR_ORDER) do
     local target = M.scan_autoconnect_target(surface, pos, dir, reach, source_fluid, self_cat, recent_set, preferred_fluid, fluid_cache)
     if target then
+      had_cand_dir[dir] = true
       table.insert(cands, {
         dir = dir,
         bit = shared.dir_to_bit(dir),
@@ -2622,12 +2684,20 @@ local function scan_autoconnect_directions(surface, pos, reach, source_fluid, se
             locked_fluid = t.fluid_id
           end
           table.insert(peers, { dir = c.dir, bit = c.bit, target = t })
-        elseif preferred_fluid and locked_fluid == preferred_fluid then
-          local rescan = M.scan_autoconnect_target(surface, pos, c.dir, reach, locked_fluid, self_cat, recent_set, locked_fluid, fluid_cache)
-          if rescan and (not M.check_fluid_conflict(locked_fluid, rescan.fluid_id)) then
-            wmask = shared.set_bit(wmask, c.bit)
-            table.insert(peers, { dir = c.dir, bit = c.bit, target = rescan })
-          end
+        end
+      end
+    end
+  end
+
+  if wmask ~= 0 and locked_fluid ~= nil then
+    for _, dir in ipairs(shared.DIR_ORDER) do
+      local bit = shared.dir_to_bit(dir)
+      if not shared.has_bit(wmask, bit) then
+        local rescan = M.scan_autoconnect_target(surface, pos, dir, reach, locked_fluid, self_cat, recent_set, locked_fluid, fluid_cache)
+        if rescan and (not M.check_fluid_conflict(locked_fluid, rescan.fluid_id))
+          and (had_cand_dir[dir] or rescan.fluid_id == locked_fluid) then
+          wmask = shared.set_bit(wmask, bit)
+          table.insert(peers, { dir = dir, bit = bit, target = rescan })
         end
       end
     end

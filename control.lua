@@ -831,12 +831,7 @@ function(event)
   end
 
   local held = guides.get_held_connector(player)
-  storage.cursor_fluid = storage.cursor_fluid or {}
-  storage.cursor_tier = storage.cursor_tier or {}
-  if (not held) or (storage.cursor_tier[player.index] and storage.cursor_tier[player.index] ~= held.tier) then
-    storage.cursor_fluid[player.index] = nil
-  end
-  storage.cursor_tier[player.index] = held and held.tier or nil
+  core.update_cursor_fluid_on_cursor_change(player, held, prev_key)
   guides.refresh_for_player(player)
 end)
 

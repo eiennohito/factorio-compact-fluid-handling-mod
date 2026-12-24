@@ -229,6 +229,121 @@ table.insert(cases, {
   end,
 })
 
+table.insert(cases, {
+  name = "hover_pipeline_seeds_cursor_fluid_on_activation",
+  description = "Activating a connector while hovering a filled pipeline softly biases cursor_fluid without mutating recent_placed or clobbering active fluid",
+  run = function(ctx)
+    local surface = ctx.surface
+    local player = ctx.player
+    local t1_id = ctx.t1_id
+    local reg_pipe = ctx.reg_pipe
+    local FLUID_A = ctx.FLUID_A
+    local FLUID_B = ctx.FLUID_B
+
+    local reach = shared.tier_distance(t1_id, "utu")
+    local cat = shared.tier_connection_category(t1_id)
+    local held_utu_auto = {
+      tier = t1_id,
+      kind = "utu",
+      reach = reach,
+      category = cat,
+      parsed = { tier = t1_id, kind = "utu", is_auto = true, user_item = shared.user_item_name(t1_id, "utu") },
+    }
+    local held_utu_manual = {
+      tier = t1_id,
+      kind = "utu",
+      reach = reach,
+      category = cat,
+      parsed = { tier = t1_id, kind = "utu", is_auto = false, mask = 1, user_item = shared.user_item_name(t1_id, "utu") },
+    }
+
+    -- 1. get_live_pipeline_fluid behavior
+    local filled_pipe = surface.create_entity({ name = reg_pipe, position = { 0.5, 0.5 }, force = "player" })
+    filled_pipe.add_fluid(1, { name = FLUID_A, amount = 50 })
+    local filled_cfh = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 0), position = { 2.5, 0.5 }, direction = D.north, force = "player" })
+    filled_cfh.add_fluid(1, { name = FLUID_A, amount = 50 })
+    local empty_pipe = surface.create_entity({ name = reg_pipe, position = { 4.5, 0.5 }, force = "player" })
+    local ghost_pipe = surface.create_entity({ name = "entity-ghost", inner_name = reg_pipe, position = { 6.5, 0.5 }, force = "player" })
+    local pump_name = prototypes.entity["pump"] and "pump" or nil
+    if not pump_name then
+      for ename, ep in pairs(prototypes.entity) do
+        if ep.type == "pump" and ep.tile_width == 1 and ep.tile_height == 2 then
+          pump_name = ename
+          break
+        end
+      end
+    end
+    local dry_pump = pump_name and surface.create_entity({ name = pump_name, position = { 8.5, 1.0 }, direction = D.north, force = "player" }) or nil
+    if dry_pump then
+      dry_pump.set_fluid_filter(1, FLUID_B)
+    end
+    local mach_name = (prototypes.entity["assembling-machine-2"] and "assembling-machine-2")
+      or (prototypes.entity["chemical-plant"] and "chemical-plant")
+      or nil
+    local non_pipe = mach_name and surface.create_entity({ name = mach_name, position = { 12.5, 0.5 }, force = "player" }) or nil
+
+    local live_ok = (core.get_live_pipeline_fluid(filled_pipe) == FLUID_A)
+      and (core.get_live_pipeline_fluid(filled_cfh) == FLUID_A)
+      and (core.get_live_pipeline_fluid(empty_pipe) == nil)
+      and (core.get_live_pipeline_fluid(ghost_pipe) == nil)
+      and ((dry_pump == nil) or (core.get_live_pipeline_fluid(dry_pump) == nil))
+      and ((non_pipe == nil) or (core.get_live_pipeline_fluid(non_pipe) == nil))
+
+    -- 2. Activating UTU while hovering filled FLUID_A pipe seeds cursor_fluid, leaves recent_placed empty, resolves 2D conflict to FLUID_A
+    storage.cursor_fluid = storage.cursor_fluid or {}
+    storage.cursor_tier = storage.cursor_tier or {}
+    storage.recent_placed = storage.recent_placed or {}
+    storage.cursor_fluid[player.index] = nil
+    storage.cursor_tier[player.index] = nil
+    storage.recent_placed[player.index] = nil
+
+    surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 4), position = { 20.5, 17.5 }, direction = D.north, force = "player" }).add_fluid(1, { name = FLUID_B, amount = 50 })
+    surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 8), position = { 24.5, 20.5 }, direction = D.north, force = "player" }).add_fluid(1, { name = FLUID_A, amount = 50 })
+
+    player.selected = filled_pipe
+    core.update_cursor_fluid_on_cursor_change(player, held_utu_auto, false)
+    local seeded = storage.cursor_fluid[player.index]
+    local rset_after = core.get_player_recent_set(player)
+    local proj = core.compute_projected_mask(surface, { 20.5, 20.5 }, t1_id, "utu", D.north, rset_after, seeded)
+    local seed_ok = (seeded == FLUID_A) and (rset_after == nil) and (proj == 2)
+
+    -- 3. Same-tier switch preserves existing cursor_fluid (FLUID_B) while hovering FLUID_A
+    storage.cursor_fluid[player.index] = FLUID_B
+    storage.cursor_tier[player.index] = t1_id
+    player.selected = filled_pipe
+    core.update_cursor_fluid_on_cursor_change(player, held_utu_auto, "s:" .. shared.user_item_name(t1_id, "gtu") .. "@normal")
+    local preserve_ok = (storage.cursor_fluid[player.index] == FLUID_B)
+
+    -- 4. Restoring from *-cursor proxy does not seed FLUID_A when cursor_fluid is nil
+    storage.cursor_fluid[player.index] = nil
+    storage.cursor_tier[player.index] = t1_id
+    player.selected = filled_pipe
+    core.update_cursor_fluid_on_cursor_change(player, held_utu_auto, "s:" .. shared.cursor_item_name(t1_id, "utu", 1) .. "@normal")
+    local proxy_ok = (storage.cursor_fluid[player.index] == nil)
+
+    -- 5. Activating manual cursor proxy does not seed FLUID_A
+    storage.cursor_fluid[player.index] = nil
+    storage.cursor_tier[player.index] = nil
+    player.selected = filled_pipe
+    core.update_cursor_fluid_on_cursor_change(player, held_utu_manual, false)
+    local manual_ok = (storage.cursor_fluid[player.index] == nil)
+
+    -- 6. Clearing cursor clears cursor_fluid back to nil
+    storage.cursor_fluid[player.index] = FLUID_A
+    storage.cursor_tier[player.index] = t1_id
+    player.selected = filled_pipe
+    core.update_cursor_fluid_on_cursor_change(player, nil, "s:" .. shared.user_item_name(t1_id, "utu") .. "@normal")
+    local clear_ok = (storage.cursor_fluid[player.index] == nil)
+
+    local ok = live_ok and seed_ok and preserve_ok and proxy_ok and manual_ok and clear_ok
+    return ok, string.format(
+      "live=%s seed=%s(p=%d) preserve=%s proxy=%s manual=%s clear=%s",
+      tostring(live_ok), tostring(seed_ok), proj, tostring(preserve_ok),
+      tostring(proxy_ok), tostring(manual_ok), tostring(clear_ok)
+    )
+  end,
+})
+
 return {
   name = "inventory_quality_and_pipette",
   description = "Scaled item costs, cursor restoration, pipette resolution, and quality-aware accounting",

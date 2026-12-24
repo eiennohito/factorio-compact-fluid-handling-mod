@@ -468,6 +468,141 @@ table.insert(cases, {
   end,
 })
 
+table.insert(cases, {
+  name = "locked_fluid_rescans_matching_midspan_without_cursor_context",
+  description = "Pass 2 rescans remaining directions against locked_fluid so matching mid-spans and skipped perp peers connect without cursor context",
+  run = function(ctx)
+    local surface = ctx.surface
+    local player = ctx.player
+    local t1_id = ctx.t1_id
+    local reg_pipe = ctx.reg_pipe
+    local ug_pipe = ctx.t1.source_pipe
+    local FLUID_A = ctx.FLUID_A
+    local FLUID_B = ctx.FLUID_B
+
+    local gtu_item = shared.user_item_name(t1_id, "gtu")
+    local utu_item = shared.user_item_name(t1_id, "utu")
+    local inv = player.get_main_inventory()
+    inv.insert({ name = gtu_item, count = 20 })
+    inv.insert({ name = utu_item, count = 20 })
+    storage.recent_placed = storage.recent_placed or {}
+
+    -- 1. Exact nillus_3a topology: N-S connected FLUID_A span (CFH GTU North <-> source_pipe South),
+    --    West FLUID_A open GTU in recent_placed (dist 10), East FLUID_B East-only GTU (dist 1).
+    local n1_pipe = surface.create_entity({ name = reg_pipe, position = { 10.5, -2.5 }, force = "player" })
+    n1_pipe.add_fluid(1, { name = FLUID_A, amount = 50 })
+    local n1 = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 4), position = { 10.5, -1.5 }, direction = D.north, force = "player" })
+    local s1 = surface.create_entity({ name = ug_pipe, position = { 10.5, 2.5 }, direction = D.south, force = "player" })
+    local w1_pipe = surface.create_entity({ name = reg_pipe, position = { 0.5, -0.5 }, force = "player" })
+    w1_pipe.add_fluid(1, { name = FLUID_A, amount = 50 })
+    local w1 = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 2), position = { 0.5, 0.5 }, direction = D.north, force = "player" })
+    local e1_pipe = surface.create_entity({ name = reg_pipe, position = { 12.5, 0.5 }, force = "player" })
+    e1_pipe.add_fluid(1, { name = FLUID_B, amount = 50 })
+    local e1 = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", shared.world_to_local(2, D.east)), position = { 11.5, 0.5 }, direction = D.east, force = "player" })
+
+    storage.recent_placed[player.index] = nil
+    core.record_recent_placed(player, w1)
+    local rset1 = core.get_player_recent_set(player)
+    local proj1 = core.compute_projected_mask(surface, { 10.5, 0.5 }, t1_id, "utu", D.north, rset1, nil)
+    local u1 = ctx.sim_build(utu_item, { 10.5, 0.5 }, D.north, nil, rset1, nil)
+    local n1_after = core.find_connector_at(surface, { 10.5, -1.5 })
+    local w1_after = core.find_connector_at(surface, { 0.5, 0.5 })
+    local e1_after = core.find_connector_at(surface, { 11.5, 0.5 })
+    local u1_seg = ctx.fluid_seg(u1)
+    local case1_ok = (proj1 == 13)
+      and u1 and u1.valid and (core.get_connector_world_mask(u1) == 13)
+      and n1 and n1_after and s1 and w1_after and e1_after
+      and (u1_seg ~= nil)
+      and (u1_seg == ctx.fluid_seg(w1_after))
+      and (u1_seg == ctx.fluid_seg(n1_after))
+      and (u1_seg == ctx.fluid_seg(s1))
+      and (core.get_connector_world_mask(e1_after) == 2)
+      and (u1_seg ~= ctx.fluid_seg(e1_after))
+
+    -- 2. Pure T-junction without recent_set or preferred_fluid
+    local n2_pipe = surface.create_entity({ name = reg_pipe, position = { 40.5, -2.5 }, force = "player" })
+    n2_pipe.add_fluid(1, { name = FLUID_A, amount = 50 })
+    local n2 = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 4), position = { 40.5, -1.5 }, direction = D.north, force = "player" })
+    local s2 = surface.create_entity({ name = ug_pipe, position = { 40.5, 2.5 }, direction = D.south, force = "player" })
+    local w2_pipe = surface.create_entity({ name = reg_pipe, position = { 30.5, -0.5 }, force = "player" })
+    w2_pipe.add_fluid(1, { name = FLUID_A, amount = 50 })
+    surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 2), position = { 30.5, 0.5 }, direction = D.north, force = "player" })
+
+    storage.recent_placed[player.index] = nil
+    local u2 = ctx.sim_build(utu_item, { 40.5, 0.5 }, D.north, nil, nil, nil)
+    local n2_after = core.find_connector_at(surface, { 40.5, -1.5 })
+    local w2_after = core.find_connector_at(surface, { 30.5, 0.5 })
+    local u2_seg = ctx.fluid_seg(u2)
+    local case2_ok = u2 and u2.valid and (core.get_connector_world_mask(u2) == 13)
+      and n2 and n2_after and s2 and w2_after
+      and (u2_seg ~= nil)
+      and (u2_seg == ctx.fluid_seg(w2_after))
+      and (u2_seg == ctx.fluid_seg(n2_after))
+      and (u2_seg == ctx.fluid_seg(s2))
+
+    -- 3. Negative / safety check: nillus_3a without recent_set and without preferred_fluid
+    local n3_pipe = surface.create_entity({ name = reg_pipe, position = { 70.5, -2.5 }, force = "player" })
+    n3_pipe.add_fluid(1, { name = FLUID_A, amount = 50 })
+    local n3 = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 4), position = { 70.5, -1.5 }, direction = D.north, force = "player" })
+    local s3 = surface.create_entity({ name = ug_pipe, position = { 70.5, 2.5 }, direction = D.south, force = "player" })
+    local w3_pipe = surface.create_entity({ name = reg_pipe, position = { 60.5, -0.5 }, force = "player" })
+    w3_pipe.add_fluid(1, { name = FLUID_A, amount = 50 })
+    local w3 = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 2), position = { 60.5, 0.5 }, direction = D.north, force = "player" })
+    local e3_pipe = surface.create_entity({ name = reg_pipe, position = { 72.5, 0.5 }, force = "player" })
+    e3_pipe.add_fluid(1, { name = FLUID_B, amount = 50 })
+    surface.create_entity({ name = shared.entity_name(t1_id, "gtu", shared.world_to_local(2, D.east)), position = { 71.5, 0.5 }, direction = D.east, force = "player" })
+
+    storage.recent_placed[player.index] = nil
+    local u3 = ctx.sim_build(utu_item, { 70.5, 0.5 }, D.north, nil, nil, nil)
+    local n3_after = core.find_connector_at(surface, { 70.5, -1.5 })
+    local w3_after = core.find_connector_at(surface, { 60.5, 0.5 })
+    local e3_after = core.find_connector_at(surface, { 71.5, 0.5 })
+    local u3_seg = ctx.fluid_seg(u3)
+    local case3_ok = u3 and u3.valid and (core.get_connector_world_mask(u3) == 2)
+      and n3 and n3_after and s3 and w3 and w3_after and e3_after
+      and (u3_seg ~= nil)
+      and (u3_seg == ctx.fluid_seg(e3_after))
+      and (u3_seg ~= ctx.fluid_seg(n3_after))
+      and (u3_seg ~= ctx.fluid_seg(s3))
+      and (u3_seg ~= ctx.fluid_seg(w3_after))
+      and (ctx.fluid_seg(n3_after) == ctx.fluid_seg(s3))
+
+    -- 4. Cross-axis perpendicular skip without preferred_fluid
+    surface.create_entity({ name = reg_pipe, position = { 5.5, 19.5 }, force = "player" }).add_fluid(1, { name = FLUID_A, amount = 50 })
+    local w4 = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 0), position = { 5.5, 20.5 }, direction = D.north, force = "player" })
+    surface.create_entity({ name = reg_pipe, position = { 12.5, 19.5 }, force = "player" }).add_fluid(1, { name = FLUID_B, amount = 50 })
+    surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 5), position = { 12.5, 20.5 }, direction = D.north, force = "player" })
+    surface.create_entity({ name = reg_pipe, position = { 14.5, 19.5 }, force = "player" }).add_fluid(1, { name = FLUID_A, amount = 50 })
+    surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 8), position = { 14.5, 20.5 }, direction = D.north, force = "player" })
+
+    storage.recent_placed[player.index] = nil
+    core.record_recent_placed(player, w4)
+    local rset4 = core.get_player_recent_set(player)
+    local u4 = ctx.sim_build(utu_item, { 10.5, 20.5 }, D.north, nil, rset4, nil)
+    local w4_after = core.find_connector_at(surface, { 5.5, 20.5 })
+    local mid4_after = core.find_connector_at(surface, { 12.5, 20.5 })
+    local e4_after = core.find_connector_at(surface, { 14.5, 20.5 })
+    local u4_seg = ctx.fluid_seg(u4)
+    local case4_ok = u4 and u4.valid and (core.get_connector_world_mask(u4) == 10)
+      and w4_after and mid4_after and e4_after
+      and (core.get_connector_world_mask(mid4_after) == 5)
+      and (u4_seg ~= nil)
+      and (u4_seg == ctx.fluid_seg(w4_after))
+      and (u4_seg == ctx.fluid_seg(e4_after))
+      and (u4_seg ~= ctx.fluid_seg(mid4_after))
+
+    local ok = case1_ok and case2_ok and case3_ok and case4_ok
+    return ok, string.format(
+      "c1=%s(p=%d,m=%s) c2=%s(m=%s) c3=%s(m=%s) c4=%s(m=%s,mid=%s)",
+      tostring(case1_ok), proj1, tostring(u1 and u1.valid and core.get_connector_world_mask(u1)),
+      tostring(case2_ok), tostring(u2 and u2.valid and core.get_connector_world_mask(u2)),
+      tostring(case3_ok), tostring(u3 and u3.valid and core.get_connector_world_mask(u3)),
+      tostring(case4_ok), tostring(u4 and u4.valid and core.get_connector_world_mask(u4)),
+      tostring(mid4_after and mid4_after.valid and core.get_connector_world_mask(mid4_after))
+    )
+  end,
+})
+
 return {
   name = "autoconnect_and_recent_bias",
   description = "Auto-connect chaining, inline splits, m0 defaults, and recent-placement priority bias",
