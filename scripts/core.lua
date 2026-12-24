@@ -1799,7 +1799,7 @@ end
 ---@param surface_index uint
 ---@param pos MapPosition
 function M.remove_recent_placed(surface_index, pos)
-  if not (storage and storage.recent_placed) then return end
+  if not (storage and storage.recent_placed and next(storage.recent_placed)) then return end
   local tkey = M.tile_key(surface_index, pos)
   if not tkey then return end
   for _, tbl in pairs(storage.recent_placed) do
@@ -2403,6 +2403,37 @@ function M.refresh_hover_lines_on_surface(surface)
       M.sync_hover_lines(p)
     else
       M.clear_hover_lines(pid)
+    end
+  end
+end
+
+---@param surface LuaSurface?
+function M.schedule_hover_lines_refresh_on_surface(surface)
+  if not (storage.hover_lines and next(storage.hover_lines)) then return end
+  if not (surface and surface.valid) then return end
+  local sidx = surface.index
+  for _, entry in pairs(storage.hover_lines) do
+    if entry and entry.surface_index == sidx then
+      storage.pending_hover_refresh = storage.pending_hover_refresh or {}
+      storage.pending_hover_refresh[sidx] = true
+      return
+    end
+  end
+end
+
+---@return boolean
+function M.has_pending_hover_refresh()
+  return (storage.pending_hover_refresh ~= nil and next(storage.pending_hover_refresh) ~= nil)
+end
+
+function M.flush_scheduled_hover_lines()
+  local pending = storage.pending_hover_refresh
+  if not (pending and next(pending)) then return end
+  storage.pending_hover_refresh = nil
+  for sidx in pairs(pending) do
+    local surf = game and game.surfaces and game.get_surface(sidx) or nil
+    if surf and surf.valid then
+      M.refresh_hover_lines_on_surface(surf)
     end
   end
 end
@@ -3766,54 +3797,79 @@ local function is_combinator_wired_to_live_cv(tc, cv_valves)
   return false
 end
 
+local GAUGE_PROTO_CACHE_READY = false
+---@type string[]
+local VALID_CFH_GAUGE_NAMES = {}
+---@type string[]
+local VALID_TINY_COMB_NAMES = {}
+---@type table<string, string[]>
+local GAUGE_NAMES_EXCLUDING_BASE = {}
+
+local function ensure_gauge_proto_cache()
+  if GAUGE_PROTO_CACHE_READY then return end
+  GAUGE_PROTO_CACHE_READY = true
+  if not (prototypes and prototypes.entity) then return end
+  for _, gn in ipairs(ALL_CFH_GAUGE_NAMES) do
+    if prototypes.entity[gn] then
+      VALID_CFH_GAUGE_NAMES[#VALID_CFH_GAUGE_NAMES + 1] = gn
+    end
+  end
+  for _, tc_name in ipairs({ "valves-tiny-combinator-input", "valves-tiny-combinator-output" }) do
+    if prototypes.entity[tc_name] then
+      VALID_TINY_COMB_NAMES[#VALID_TINY_COMB_NAMES + 1] = tc_name
+    end
+  end
+end
+
 ---@param surface LuaSurface?
 ---@param pos MapPosition
 ---@param active_cv_name? string
 function M.cleanup_mismatched_pump_gauges_at(surface, pos, active_cv_name)
   if not (surface and surface.valid and pos) then return 0 end
+  ensure_gauge_proto_cache()
+  if #VALID_CFH_GAUGE_NAMES == 0 then return 0 end
   local keep_base = active_cv_name and shared.CV_PUMP_GAUGE_BASE[active_cv_name] or nil
-  local keep_in = keep_base and (keep_base .. "-input") or nil
-  local keep_out = keep_base and (keep_base .. "-output") or nil
-  local removed_cfh = 0
-  if #ALL_CFH_GAUGE_NAMES > 0 then
-    local existing_gauges = {}
-    for _, gn in ipairs(ALL_CFH_GAUGE_NAMES) do
-      if gn ~= keep_in and gn ~= keep_out and prototypes.entity[gn] then
-        existing_gauges[#existing_gauges + 1] = gn
-      end
-    end
-    if #existing_gauges > 0 then
-      for _, g in ipairs(surface.find_entities_filtered({ name = existing_gauges, position = pos })) do
-        if g and g.valid then
-          g.destroy()
-          removed_cfh = removed_cfh + 1
+  local existing_gauges
+  if not keep_base then
+    existing_gauges = VALID_CFH_GAUGE_NAMES
+  else
+    existing_gauges = GAUGE_NAMES_EXCLUDING_BASE[keep_base]
+    if not existing_gauges then
+      local keep_in = keep_base .. "-input"
+      local keep_out = keep_base .. "-output"
+      existing_gauges = {}
+      for _, gn in ipairs(VALID_CFH_GAUGE_NAMES) do
+        if gn ~= keep_in and gn ~= keep_out then
+          existing_gauges[#existing_gauges + 1] = gn
         end
+      end
+      GAUGE_NAMES_EXCLUDING_BASE[keep_base] = existing_gauges
+    end
+  end
+  local removed_cfh = 0
+  if #existing_gauges > 0 then
+    for _, g in ipairs(surface.find_entities_filtered({ name = existing_gauges, position = pos })) do
+      if g and g.valid then
+        g.destroy()
+        removed_cfh = removed_cfh + 1
       end
     end
   end
   local removed = removed_cfh
-  if removed_cfh > 0 then
-    local tc_names = {}
-    for _, tc_name in ipairs({ "valves-tiny-combinator-input", "valves-tiny-combinator-output" }) do
-      if prototypes.entity[tc_name] then
-        table.insert(tc_names, tc_name)
-      end
-    end
-    if #tc_names > 0 then
-      local cv_valves = (active_cv_name == nil) and get_cv_valves_registry() or nil
-      for _, tc in ipairs(surface.find_entities_filtered({ name = tc_names, position = pos })) do
-        if tc and tc.valid then
-          local orphaned
-          if active_cv_name == nil then
-            orphaned = not is_combinator_wired_to_live_cv(tc, cv_valves)
-          else
-            local in_conn = tc.get_wire_connector(defines.wire_connector_id.combinator_input_green, false)
-            orphaned = (not in_conn) or (not in_conn.valid) or (in_conn.connection_count == 0)
-          end
-          if orphaned then
-            tc.destroy()
-            removed = removed + 1
-          end
+  if removed_cfh > 0 and #VALID_TINY_COMB_NAMES > 0 then
+    local cv_valves = (active_cv_name == nil) and get_cv_valves_registry() or nil
+    for _, tc in ipairs(surface.find_entities_filtered({ name = VALID_TINY_COMB_NAMES, position = pos })) do
+      if tc and tc.valid then
+        local orphaned
+        if active_cv_name == nil then
+          orphaned = not is_combinator_wired_to_live_cv(tc, cv_valves)
+        else
+          local in_conn = tc.get_wire_connector(defines.wire_connector_id.combinator_input_green, false)
+          orphaned = (not in_conn) or (not in_conn.valid) or (in_conn.connection_count == 0)
+        end
+        if orphaned then
+          tc.destroy()
+          removed = removed + 1
         end
       end
     end

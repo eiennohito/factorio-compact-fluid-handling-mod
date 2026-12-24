@@ -66,6 +66,7 @@ local function init_storage()
   storage.cursor_item_key = storage.cursor_item_key or {}
   storage.had_cursor_proxy = storage.had_cursor_proxy or {}
   storage.pending_guide_refresh = storage.pending_guide_refresh or {}
+  storage.pending_hover_refresh = storage.pending_hover_refresh or {}
   storage.overlays = storage.overlays or {}
   storage.overlays_by_pos = storage.overlays_by_pos or {}
   storage.overlay_pos_for_uid = storage.overlay_pos_for_uid or {}
@@ -74,22 +75,56 @@ end
 
 local function on_guide_refresh_tick()
   guides.flush_scheduled_refreshes()
-  if not guides.has_pending_refreshes() then
+  core.flush_scheduled_hover_lines()
+  if not guides.has_pending_refreshes() and not core.has_pending_hover_refresh() then
     script.on_event(defines.events.on_tick, nil)
   end
 end
 
 local function ensure_guide_tick()
-  if guides.has_pending_refreshes() then
+  if guides.has_pending_refreshes() or core.has_pending_hover_refresh() then
     script.on_event(defines.events.on_tick, on_guide_refresh_tick)
   end
 end
 
 script.on_load(function()
-  if guides.has_pending_refreshes() then
+  if guides.has_pending_refreshes() or core.has_pending_hover_refresh() then
     script.on_event(defines.events.on_tick, on_guide_refresh_tick)
   end
 end)
+
+---@param entity LuaEntity
+---@param ename string?
+---@param player LuaPlayer?
+---@return LuaEntity, string?, boolean
+local function finalize_non_cfh_built(entity, ename, player)
+  local pipe_rel = is_pipe_related_entity(entity)
+  if shared.CV_TO_PUMP[ename] then
+    core.sync_cv_pump_gauges(entity)
+    core.sync_cv_pump_one_way_state(entity)
+    if entity.type ~= "entity-ghost" then
+      core.cleanup_mismatched_pump_gauges_at(entity.surface, entity.position, ename)
+    end
+  elseif entity.type ~= "entity-ghost" and pipe_rel then
+    core.cleanup_mismatched_pump_gauges_at(entity.surface, entity.position, nil)
+  end
+  if shared.PUMP_NAMES[ename] or shared.CV_TO_PUMP[ename] or (shared.HAS_UG_VALVE and shared.VALVE_NAMES[ename]) then
+    core.sync_overlays(entity)
+  end
+  if shared.ISOLATE_PIPE_TIERS then
+    if shared.is_flow_control_entity(ename) then
+      local reconciled = core.reconcile_flow_control_categories(entity, player)
+      if reconciled and reconciled.valid then
+        entity = reconciled
+        ename = core.effective_name(entity)
+        pipe_rel = is_pipe_related_entity(entity)
+      end
+    elseif pipe_rel then
+      core.adapt_facing_flow_controls(entity, player)
+    end
+  end
+  return entity, ename, pipe_rel
+end
 
 ---@param player LuaPlayer?
 ---@param entity LuaEntity?
@@ -258,8 +293,8 @@ local function try_mutate_hovered(player, toggle_world_bit, cursor_pos)
   if changed and new_e and new_e.valid then
     player.selected = new_e
     guides.schedule_refresh_on_surface(new_e.surface, new_e.position)
+    core.schedule_hover_lines_refresh_on_surface(new_e.surface)
     ensure_guide_tick()
-    core.refresh_hover_lines_on_surface(new_e.surface)
   end
   return true
 end
@@ -314,8 +349,8 @@ local function handle_flip_input(event)
     end
     player.selected = new_e
     guides.schedule_refresh_on_surface(new_e.surface, new_e.position)
+    core.schedule_hover_lines_refresh_on_surface(new_e.surface)
     ensure_guide_tick()
-    core.refresh_hover_lines_on_surface(new_e.surface)
   end
 end
 
@@ -459,8 +494,8 @@ function(event)
     if not (final_ent and final_ent.valid) then
       if player and player.valid and player.surface and player.surface.valid then
         guides.schedule_refresh_on_surface(player.surface, nil)
+        core.schedule_hover_lines_refresh_on_surface(player.surface)
         ensure_guide_tick()
-        core.refresh_hover_lines_on_surface(player.surface)
       end
       return
     end
@@ -482,12 +517,12 @@ function(event)
       end
       local ch_pos = (not evicted) and final_ent.position or nil
       guides.schedule_refresh_on_surface(final_ent.surface, ch_pos)
+      core.schedule_hover_lines_refresh_on_surface(final_ent.surface)
       ensure_guide_tick()
-      core.refresh_hover_lines_on_surface(final_ent.surface)
     elseif player and player.valid and player.surface and player.surface.valid then
       guides.schedule_refresh_on_surface(player.surface, nil)
+      core.schedule_hover_lines_refresh_on_surface(player.surface)
       ensure_guide_tick()
-      core.refresh_hover_lines_on_surface(player.surface)
     end
     return
   end
@@ -495,30 +530,9 @@ function(event)
   local info = shared.parse_entity_name(ename)
 
   if not info then
-    if shared.CV_TO_PUMP[ename] then
-      core.sync_cv_pump_gauges(entity)
-      core.sync_cv_pump_one_way_state(entity)
-      if entity.type ~= "entity-ghost" then
-        core.cleanup_mismatched_pump_gauges_at(entity.surface, entity.position, ename)
-      end
-    elseif entity.type ~= "entity-ghost" and is_pipe_related_entity(entity) then
-      core.cleanup_mismatched_pump_gauges_at(entity.surface, entity.position, nil)
-    end
-    if shared.PUMP_NAMES[ename] or shared.CV_TO_PUMP[ename] or (shared.HAS_UG_VALVE and shared.VALVE_NAMES[ename]) then
-      core.sync_overlays(entity)
-    end
-    if shared.ISOLATE_PIPE_TIERS then
-      if shared.is_flow_control_entity(ename) then
-        local reconciled = core.reconcile_flow_control_categories(entity, player)
-        if reconciled and reconciled.valid then
-          entity = reconciled
-          ename = core.effective_name(entity)
-        end
-      elseif is_pipe_related_entity(entity) then
-        core.adapt_facing_flow_controls(entity, player)
-      end
-    end
-    if is_pipe_related_entity(entity) then
+    local pipe_rel
+    entity, ename, pipe_rel = finalize_non_cfh_built(entity, ename, player)
+    if pipe_rel then
       if recordable then
         local ug_locked_fluid = nil
         local recent_set = core.get_player_recent_set(player)
@@ -532,8 +546,8 @@ function(event)
         end
       end
       guides.schedule_refresh_on_surface(entity.surface, nil)
+      core.schedule_hover_lines_refresh_on_surface(entity.surface)
       ensure_guide_tick()
-      core.refresh_hover_lines_on_surface(entity.surface)
     end
     return
   end
@@ -556,8 +570,8 @@ function(event)
       end
       local ch_pos = (not evicted) and final_ent.position or nil
       guides.schedule_refresh_on_surface(final_ent.surface, ch_pos)
+      core.schedule_hover_lines_refresh_on_surface(final_ent.surface)
       ensure_guide_tick()
-      core.refresh_hover_lines_on_surface(final_ent.surface)
     end
     return
   end
@@ -619,8 +633,8 @@ function(event)
   if surf and surf.valid then
     local ch_pos = ((not fluid_propagated) and (not evicted) and final_e and final_e.valid) and final_e.position or nil
     guides.schedule_refresh_on_surface(surf, ch_pos)
+    core.schedule_hover_lines_refresh_on_surface(surf)
     ensure_guide_tick()
-    core.refresh_hover_lines_on_surface(surf)
   end
 end)
 
@@ -641,8 +655,8 @@ local function handle_non_player_built(event)
     local final_ent = core.replace_flow_control_auto(entity, nil)
     if final_ent and final_ent.valid then
       guides.schedule_refresh_on_surface(final_ent.surface, final_ent.position)
+      core.schedule_hover_lines_refresh_on_surface(final_ent.surface)
       ensure_guide_tick()
-      core.refresh_hover_lines_on_surface(final_ent.surface)
     end
     return
   end
@@ -652,8 +666,9 @@ local function handle_non_player_built(event)
     if res and res.valid then
       local ch_pos = (not fluid_propagated) and res.position or nil
       guides.schedule_refresh_on_surface(res.surface, ch_pos)
+      guides.schedule_refresh_on_surface(res.surface, ch_pos)
+      core.schedule_hover_lines_refresh_on_surface(res.surface)
       ensure_guide_tick()
-      core.refresh_hover_lines_on_surface(res.surface)
     end
     return
   end
@@ -678,38 +693,17 @@ local function handle_non_player_built(event)
         core.adapt_facing_flow_controls(final_ent, nil)
       end
       guides.schedule_refresh_on_surface(final_ent.surface, final_ent.position)
+      core.schedule_hover_lines_refresh_on_surface(final_ent.surface)
       ensure_guide_tick()
-      core.refresh_hover_lines_on_surface(final_ent.surface)
     end
     return
   end
-  if shared.CV_TO_PUMP[ename] then
-    core.sync_cv_pump_gauges(entity)
-    core.sync_cv_pump_one_way_state(entity)
-    if entity.type ~= "entity-ghost" then
-      core.cleanup_mismatched_pump_gauges_at(entity.surface, entity.position, ename)
-    end
-  elseif entity.type ~= "entity-ghost" and is_pipe_related_entity(entity) then
-    core.cleanup_mismatched_pump_gauges_at(entity.surface, entity.position, nil)
-  end
-  if shared.PUMP_NAMES[ename] or shared.CV_TO_PUMP[ename] or (shared.HAS_UG_VALVE and shared.VALVE_NAMES[ename]) then
-    core.sync_overlays(entity)
-  end
-  if shared.ISOLATE_PIPE_TIERS then
-    if shared.is_flow_control_entity(ename) then
-      local reconciled = core.reconcile_flow_control_categories(entity, nil)
-      if reconciled and reconciled.valid then
-        entity = reconciled
-        ename = core.effective_name(entity)
-      end
-    elseif is_pipe_related_entity(entity) then
-      core.adapt_facing_flow_controls(entity, nil)
-    end
-  end
-  if is_pipe_related_entity(entity) then
+  local pipe_rel
+  entity, ename, pipe_rel = finalize_non_cfh_built(entity, ename, nil)
+  if pipe_rel then
     guides.schedule_refresh_on_surface(entity.surface, nil)
+    core.schedule_hover_lines_refresh_on_surface(entity.surface)
     ensure_guide_tick()
-    core.refresh_hover_lines_on_surface(entity.surface)
   end
 end
 
@@ -764,8 +758,8 @@ function(event)
   core.handle_settings_paste(event.source, event.destination, player)
   if event.destination and event.destination.valid then
     guides.schedule_refresh_on_surface(event.destination.surface, event.destination.position)
+    core.schedule_hover_lines_refresh_on_surface(event.destination.surface)
     ensure_guide_tick()
-    core.refresh_hover_lines_on_surface(event.destination.surface)
   elseif player and player.valid then
     guides.schedule_refresh_for_player(player.index, nil)
     ensure_guide_tick()
@@ -898,8 +892,8 @@ function(event)
   end
   if is_pipe_related_entity(entity) then
     guides.schedule_refresh_on_surface(entity.surface, entity.position)
+    core.schedule_hover_lines_refresh_on_surface(entity.surface)
     ensure_guide_tick()
-    core.refresh_hover_lines_on_surface(entity.surface)
     if player and player.valid and player.selected == entity then
       core.sync_hover_lines(player)
     end
@@ -924,8 +918,8 @@ function(event)
         player.selected = norm
       end
       guides.schedule_refresh_on_surface(norm.surface, norm.position)
+      core.schedule_hover_lines_refresh_on_surface(norm.surface)
       ensure_guide_tick()
-      core.refresh_hover_lines_on_surface(norm.surface)
       return
     end
   end
@@ -946,8 +940,8 @@ function(event)
   core.sync_overlays(entity)
   if is_pipe_related_entity(entity) then
     guides.schedule_refresh_on_surface(entity.surface, entity.position)
+    core.schedule_hover_lines_refresh_on_surface(entity.surface)
     ensure_guide_tick()
-    core.refresh_hover_lines_on_surface(entity.surface)
     if player and player.valid and player.selected == entity then
       core.sync_hover_lines(player)
     end
@@ -957,22 +951,29 @@ end)
 ---@param event EventData.on_player_mined_entity | EventData.on_robot_mined_entity | EventData.on_entity_died | script_raised_destroy
 local function handle_entity_removed(event)
   local entity = event.entity
+  if not (entity and entity.valid) then return end
+  local uid = entity.unit_number
+  if uid and (
+    (storage.overlays and storage.overlays[uid])
+    or (storage.cv_pump_was_one_way and storage.cv_pump_was_one_way[uid] ~= nil)
+    or (storage.cv_pump_cycle_steps and storage.cv_pump_cycle_steps[uid] ~= nil)
+  ) then
+    core.cleanup_entity_state(uid)
+  end
+  if not is_pipe_related_entity(entity) then
+    return
+  end
+  if entity.surface and entity.surface.valid then
+    core.remove_recent_placed(entity.surface.index, entity.position)
+  end
   local ch_pos = nil
-  if entity and entity.valid then
-    core.cleanup_entity_state(entity.unit_number)
-    if entity.surface and entity.surface.valid then
-      core.remove_recent_placed(entity.surface.index, entity.position)
-    end
-    local info = shared.parse_entity_name(core.effective_name(entity))
-    if info and not info.is_auto and not info.is_preview then
-      ch_pos = entity.position
-    end
+  local info = shared.parse_entity_name(core.effective_name(entity))
+  if info and not info.is_auto and not info.is_preview then
+    ch_pos = entity.position
   end
-  if is_pipe_related_entity(entity) then
-    guides.schedule_refresh_on_surface(entity.surface, ch_pos)
-    ensure_guide_tick()
-    core.refresh_hover_lines_on_surface(entity.surface)
-  end
+  guides.schedule_refresh_on_surface(entity.surface, ch_pos)
+  core.schedule_hover_lines_refresh_on_surface(entity.surface)
+  ensure_guide_tick()
 end
 
 script.on_event(defines.events.on_player_mined_entity, handle_entity_removed)
@@ -1098,9 +1099,9 @@ if prototypes.custom_input["configurable-valves-switch"] then
       local new_e, changed = core.toggle_pump_cv_mode(target, player)
       if changed and new_e and new_e.valid then
         guides.schedule_refresh_on_surface(new_e.surface, new_e.position)
-        ensure_guide_tick()
         core.sync_hover_lines(player, new_e)
-        core.refresh_hover_lines_on_surface(new_e.surface)
+        core.schedule_hover_lines_refresh_on_surface(new_e.surface)
+        ensure_guide_tick()
       end
     end
   end)
