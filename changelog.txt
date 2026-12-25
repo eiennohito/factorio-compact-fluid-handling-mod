@@ -1,4 +1,15 @@
 ---------------------------------------------------------------------------------------------------
+Version: 1.0.6
+Date: 2026-12-25
+  Features:
+    - Made fluid auto-connect and placement alignment guides temperature-aware for multi-temperature fluids (such as steam at different temperatures), preventing incompatible temperature mixing and using hovered or cursor fluid temperature context when connecting.
+  Bugfixes:
+    - Preserved fluid contents, fluid temperature, circuit wire connections, and control behavior settings across connector, underground pipe, pump, and valve replacements (port toggles, direction changes, and tier upgrades) without losing or duplicating fluid.
+    - Made auto-connect and placement guides respect underground pipe collision masks across blocking terrain tiles such as lava and empty space, and removed heating energy from guide prototypes.
+    - Fixed auto-connect edge cases so enemy-force connectors are never modified, facing ghost connectors are opened, superseded downgrade upgrades refund net connector cost (without minting items in cheat mode), and unaffordable branches do not lock cursor fluid context.
+  Optimizations:
+    - Reduced runtime overhead for dry-network fluid scans, placement guide refreshes, entity removal filtering, and pump gauge lookups.
+---------------------------------------------------------------------------------------------------
 Version: 1.0.5
 Date: 2026-12-25
   Bugfixes:
