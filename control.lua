@@ -510,13 +510,11 @@ function(event)
     end
     local final_ent = core.replace_flow_control_auto(entity, player, replaced_fc)
     if final_ent and final_ent.valid then
-      local evicted = false
       if recordable then
-        evicted = core.record_recent_placed(player, final_ent)
+        core.record_recent_placed(player, final_ent)
         update_cursor_fluid_from_entity(player, final_ent, fc.tier)
       end
-      local ch_pos = (not evicted) and final_ent.position or nil
-      guides.schedule_refresh_on_surface(final_ent.surface, ch_pos)
+      guides.schedule_refresh_on_surface(final_ent.surface, final_ent.position)
       core.schedule_hover_lines_refresh_on_surface(final_ent.surface)
       ensure_guide_tick()
     elseif player and player.valid and player.surface and player.surface.valid then
@@ -533,19 +531,23 @@ function(event)
     local pipe_rel
     entity, ename, pipe_rel = finalize_non_cfh_built(entity, ename, player)
     if pipe_rel then
+      local ug_fluid_propagated = false
       if recordable then
         local ug_locked_fluid = nil
         local recent_set = core.get_player_recent_set(player)
         local pref_fluid = (player and storage.cursor_fluid and storage.cursor_fluid[player.index]) or nil
-        local _, locked_f = core.autoconnect_underground_pipe(entity, player, recent_set, pref_fluid)
+        local _, locked_f, fprop = core.autoconnect_underground_pipe(entity, player, recent_set, pref_fluid)
         ug_locked_fluid = locked_f
+        ug_fluid_propagated = (fprop == true)
         local _, max_ug = core.get_underground_port_mask(entity)
         if max_ug and max_ug > 0 then
           core.record_recent_placed(player, entity)
           update_cursor_fluid_from_entity(player, entity, nil, ug_locked_fluid)
         end
       end
-      guides.schedule_refresh_on_surface(entity.surface, nil)
+      local is_ptg = (entity.type == "pipe-to-ground" or (entity.type == "entity-ghost" and entity.ghost_type == "pipe-to-ground"))
+      local ch_pos = (is_ptg and not ug_fluid_propagated) and entity.position or nil
+      guides.schedule_refresh_on_surface(entity.surface, ch_pos)
       core.schedule_hover_lines_refresh_on_surface(entity.surface)
       ensure_guide_tick()
     end
@@ -563,13 +565,11 @@ function(event)
       if shared.ISOLATE_PIPE_TIERS then
         core.adapt_facing_flow_controls(final_ent, player)
       end
-      local evicted = false
       if recordable then
-        evicted = core.record_recent_placed(player, final_ent)
+        core.record_recent_placed(player, final_ent)
         update_cursor_fluid_from_entity(player, final_ent, info.tier)
       end
-      local ch_pos = (not evicted) and final_ent.position or nil
-      guides.schedule_refresh_on_surface(final_ent.surface, ch_pos)
+      guides.schedule_refresh_on_surface(final_ent.surface, final_ent.position)
       core.schedule_hover_lines_refresh_on_surface(final_ent.surface)
       ensure_guide_tick()
     end
@@ -600,9 +600,8 @@ function(event)
   local recent_set = player and core.get_player_recent_set(player) or nil
   local preferred_fluid = (player and player.valid and storage.cursor_fluid and storage.cursor_fluid[player.index]) or nil
   local final_e, locked_fluid, fluid_propagated = core.apply_on_built(entity, player, build_cursor, replaced, recent_set, preferred_fluid)
-  local evicted = false
   if recordable and final_e and final_e.valid and player then
-    evicted = core.record_recent_placed(player, final_e)
+    core.record_recent_placed(player, final_e)
     if core.is_ghost(final_e) then
       storage.cursor_fluid = storage.cursor_fluid or {}
       storage.cursor_tier = storage.cursor_tier or {}
@@ -631,7 +630,7 @@ function(event)
     end
   end
   if surf and surf.valid then
-    local ch_pos = ((not fluid_propagated) and (not evicted) and final_e and final_e.valid) and final_e.position or nil
+    local ch_pos = ((not fluid_propagated) and final_e and final_e.valid) and final_e.position or nil
     guides.schedule_refresh_on_surface(surf, ch_pos)
     core.schedule_hover_lines_refresh_on_surface(surf)
     ensure_guide_tick()
@@ -701,7 +700,8 @@ local function handle_non_player_built(event)
   local pipe_rel
   entity, ename, pipe_rel = finalize_non_cfh_built(entity, ename, nil)
   if pipe_rel then
-    guides.schedule_refresh_on_surface(entity.surface, nil)
+    local is_ptg = (entity.type == "pipe-to-ground" or (entity.type == "entity-ghost" and entity.ghost_type == "pipe-to-ground"))
+    guides.schedule_refresh_on_surface(entity.surface, is_ptg and entity.position or nil)
     core.schedule_hover_lines_refresh_on_surface(entity.surface)
     ensure_guide_tick()
   end
@@ -1078,7 +1078,7 @@ script.on_nth_tick(30, function(event)
       elseif p.connected then
         local dx = p.position.x - anchor.x
         local dy = p.position.y - anchor.y
-        local full_poll = (((event.tick + pid * 30) % 120) == 0)
+        local full_poll = (((event.tick + pid * 30) % 300) == 0)
         if p.surface.index ~= anchor.surface_index or (dx * dx + dy * dy) > 64 or full_poll then
           guides.refresh_for_player(p)
         end

@@ -536,6 +536,23 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
 
   local has_recent = (recent_set ~= nil and next(recent_set) ~= nil)
 
+  local function mark_peer_single_connected(c)
+    local peer_ent = c.target_owner or c.target
+    if not (peer_ent and peer_ent.valid) then return end
+    local pp = peer_ent.position
+    local pgk = floor(pp.y) * GRID_STRIDE + (floor(pp.x) + GRID_TX_OFF)
+    local pr = grid[pgk]
+    while pr do
+      if pr.ent == peer_ent then
+        if pr.conn_mask == nil and pr.single_ug_mask then
+          pr.conn_mask = pr.single_ug_mask
+        end
+        return
+      end
+      pr = pr.next_same_tile
+    end
+  end
+
   local function get_rec_conn_mask(rec)
     local cm = rec.conn_mask
     if cm ~= nil then
@@ -555,6 +572,7 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
             local c = conns[i]
             if c.connection_type == "underground" and c.target then
               mask = single_bit
+              mark_peer_single_connected(c)
               break
             end
           end
@@ -562,6 +580,7 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
           for i = 1, #conns do
             local c = conns[i]
             if c.connection_type == "underground" and c.target and c.target_position and c.position then
+              mark_peer_single_connected(c)
               local dx = c.target_position.x - c.position.x
               local dy = c.target_position.y - c.position.y
               if abs(dx) >= abs(dy) then
@@ -952,11 +971,11 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
   local held_guide_tier = (held.guide_tier ~= nil) and held.guide_tier or (((not is_flow_control) or (held_cat ~= nil)) and held.tier or nil)
   for vi = 1, view_n do
     local rec = view_recs[vi]
-    local conn_mask = get_rec_conn_mask(rec)
 
     if rec.is_cfh then
       local eff_range = (rec.reach < h_reach) and rec.reach or h_reach
       local rec_wm = rec.wmask
+      local rec_actual_wm = rec.actual_wmask
       for di = 1, 4 do
         local dir = DIR_ORDER[di]
         local dir_is_x = (dir == D.east or dir == D.west)
@@ -969,7 +988,6 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
           local bit_val = DIR_TO_BIT[dir]
           local opp_dir = OPP_DIR[dir]
           local opp_bit = DIR_TO_BIT[opp_dir]
-          local is_connected = band(conn_mask, bit_val) ~= 0
           local allow_dir = false
           local ug_open_port = false
 
@@ -992,34 +1010,37 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
             if band(rec_wm, bit_val) ~= 0 then
               allow_dir = true
             end
-          elseif is_connected then
-            if is_rec_dir_split_eligible(rec, dir) then
-              allow_dir = true
-            end
           else
-            local is_perp = band(rec_wm, bor(bit_val, opp_bit)) == 0
-            if is_perp then
-              local sh
-              if dir_is_x then
-                sh = rec.perp_sh_x
-                if sh == nil then
-                  sh = is_shadowed_indexed(rec, D.east, rec.rank)
-                    or is_shadowed_indexed(rec, D.west, rec.rank)
-                  rec.perp_sh_x = sh
-                end
-              else
-                sh = rec.perp_sh_y
-                if sh == nil then
-                  sh = is_shadowed_indexed(rec, D.north, rec.rank)
-                    or is_shadowed_indexed(rec, D.south, rec.rank)
-                  rec.perp_sh_y = sh
-                end
-              end
-              if not sh then
+            local is_connected = (band(rec_actual_wm, bit_val) ~= 0) and (band(get_rec_conn_mask(rec), bit_val) ~= 0)
+            if is_connected then
+              if is_rec_dir_split_eligible(rec, dir) then
                 allow_dir = true
               end
             else
-              allow_dir = true
+              local is_perp = band(rec_wm, bor(bit_val, opp_bit)) == 0
+              if is_perp then
+                local sh
+                if dir_is_x then
+                  sh = rec.perp_sh_x
+                  if sh == nil then
+                    sh = is_shadowed_indexed(rec, D.east, rec.rank)
+                      or is_shadowed_indexed(rec, D.west, rec.rank)
+                    rec.perp_sh_x = sh
+                  end
+                else
+                  sh = rec.perp_sh_y
+                  if sh == nil then
+                    sh = is_shadowed_indexed(rec, D.north, rec.rank)
+                      or is_shadowed_indexed(rec, D.south, rec.rank)
+                    rec.perp_sh_y = sh
+                  end
+                end
+                if not sh then
+                  allow_dir = true
+                end
+              else
+                allow_dir = true
+              end
             end
           end
 
@@ -1042,6 +1063,8 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
     else
       local tbase = nil
       local rec_um = rec.ug_mask
+      local conn_mask = nil
+      local needs_conn_mask = not (is_ug_pipe_auto or is_flow_control or is_manual)
       for di = 1, 4 do
         local dir = DIR_ORDER[di]
         local dir_is_x = (dir == D.east or dir == D.west)
@@ -1054,12 +1077,16 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
         if axis_ok and band(rec_um, bit_val) ~= 0 then
           local dr = (rec.reach_by_dir and rec.reach_by_dir[dir]) or rec.reach
           local eff_range = (dr < h_reach) and dr or h_reach
-          local is_connected = band(conn_mask, bit_val) ~= 0
-          local allow_dir = is_ug_pipe_auto
-            or is_flow_control
-            or is_manual
-            or (not is_connected)
-            or ((active_fluid ~= nil or rec.rank > 0 or recent_set ~= nil) and is_rec_dir_split_eligible(rec, dir))
+          local allow_dir
+          if not needs_conn_mask then
+            allow_dir = true
+          else
+            if conn_mask == nil then
+              conn_mask = get_rec_conn_mask(rec)
+            end
+            allow_dir = (band(conn_mask, bit_val) == 0)
+              or ((active_fluid ~= nil or rec.rank > 0 or recent_set ~= nil) and is_rec_dir_split_eligible(rec, dir))
+          end
           if allow_dir then
             local ray_len = compute_ray_length_indexed(rec, dir, eff_range, is_ug_pipe_auto)
             if ray_len > 0 then
