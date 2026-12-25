@@ -12,6 +12,356 @@ local fluidbox_supports_normal_category = ports.fluidbox_supports_normal_categor
 local MAX_FLUID_BFS_NODES = 64
 local MAX_FLUID_BFS_DEPTH = 32
 
+---@type table<string, { has_range: boolean, default_temp?: number }>?
+local fluid_temp_range_cache = nil
+
+local function ensure_fluid_temp_cache()
+  if fluid_temp_range_cache ~= nil then
+    return fluid_temp_range_cache
+  end
+  ---@type table<string, { has_range: boolean, default_temp?: number }>
+  local cache = {}
+  fluid_temp_range_cache = cache
+  if not (prototypes and prototypes.fluid) then
+    return cache
+  end
+
+  ---@type table<string, { def_t: number, max_t: number, temps: table<integer, boolean>, count: integer }>
+  local candidates = {}
+  local fluid_spent = {}
+
+  -- Pass 1: collect all fluids and candidate fluids with max_temperature > default_temperature
+  for fname, fp in pairs(prototypes.fluid) do
+    local def_t = fp.default_temperature
+    local max_t = fp.max_temperature
+    cache[fname] = { has_range = false, default_temp = def_t }
+    if def_t ~= nil and max_t ~= nil and max_t > def_t then
+      candidates[fname] = { def_t = def_t, max_t = max_t, temps = {}, count = 0 }
+    end
+    local sf = fp.spent_fluid
+    if sf and sf.name then
+      fluid_spent[#fluid_spent + 1] = sf
+    end
+  end
+
+  if next(candidates) == nil then
+    return cache
+  end
+
+  ---@param fname string
+  ---@param temp? number
+  local function record_temp(fname, temp)
+    local c = candidates[fname]
+    if (not c) or temp == nil then return end
+    local ti = math.floor(temp + 0.5)
+    if not c.temps[ti] then
+      c.temps[ti] = true
+      c.count = c.count + 1
+      if c.count >= 2 then
+        cache[fname].has_range = true
+      end
+    end
+  end
+
+  for i = 1, #fluid_spent do
+    local sf = fluid_spent[i]
+    record_temp(sf.name, sf.temperature)
+  end
+
+  -- Pass 2: recipes with fluid products
+  if prototypes.get_recipe_filtered then
+    local recipes = prototypes.get_recipe_filtered({ { filter = "has-product-fluid" } })
+    for _, rec in pairs(recipes) do
+      local products = rec.products
+      if products then
+        for i = 1, #products do
+          local p = products[i]
+          if p.type == "fluid" and candidates[p.name] then
+            record_temp(p.name, (p.temperature ~= nil) and p.temperature or candidates[p.name].def_t)
+          end
+        end
+      end
+    end
+  end
+
+  -- Pass 3: boilers, fusion reactors/generators, generators, and fluid resources
+  local unfiltered_boiler_max = nil
+  if prototypes.get_entity_filtered then
+    local ents = prototypes.get_entity_filtered({
+      { filter = "type", type = "boiler" },
+      { filter = "type", type = "fusion-reactor" },
+      { filter = "type", type = "fusion-generator" },
+      { filter = "type", type = "generator" },
+      { filter = "type", type = "resource" },
+    })
+    for _, ep in pairs(ents) do
+      local etype = ep.type
+      if etype == "boiler" then
+        local tt = ep.target_temperature
+        local fbps = ep.fluidbox_prototypes
+        if tt ~= nil and fbps then
+          local heat_inside = (ep.boiler_mode == "heat-fluid-inside")
+          for i = 1, #fbps do
+            local fbp = fbps[i]
+            if heat_inside or fbp.production_type == "output" then
+              if fbp.filter and fbp.filter.name then
+                record_temp(fbp.filter.name, tt)
+              elseif unfiltered_boiler_max == nil or tt > unfiltered_boiler_max then
+                unfiltered_boiler_max = tt
+              end
+            end
+          end
+        end
+      elseif etype == "fusion-reactor" then
+        local fbps = ep.fluidbox_prototypes
+        if fbps then
+          local tt = ep.target_temperature
+          for i = 1, #fbps do
+            local fbp = fbps[i]
+            if fbp.production_type == "output" and fbp.filter and fbp.filter.name and candidates[fbp.filter.name] then
+              if tt ~= nil then
+                record_temp(fbp.filter.name, tt)
+              else
+                cache[fbp.filter.name].has_range = true
+              end
+            end
+          end
+        end
+      elseif etype == "fusion-generator" then
+        local fbps = ep.fluidbox_prototypes
+        if fbps then
+          for i = 1, #fbps do
+            local fbp = fbps[i]
+            if fbp.production_type == "output" and fbp.filter and fbp.filter.name and candidates[fbp.filter.name] then
+              record_temp(fbp.filter.name, candidates[fbp.filter.name].def_t)
+            end
+          end
+        end
+      elseif etype == "generator" then
+        local sf = ep.spent_fluid
+        if sf and sf.name then
+          record_temp(sf.name, sf.temperature)
+        end
+      elseif etype == "resource" then
+        local mp = ep.mineable_properties
+        local products = mp and mp.products or nil
+        if products then
+          for i = 1, #products do
+            local p = products[i]
+            if p.type == "fluid" and candidates[p.name] then
+              record_temp(p.name, (p.temperature ~= nil) and p.temperature or candidates[p.name].def_t)
+            end
+          end
+        end
+      end
+    end
+  end
+
+  -- Pass 4: fluid tiles (offshore pumps produce tile fluids at default_temperature)
+  if prototypes.tile then
+    for _, tp in pairs(prototypes.tile) do
+      local tf = tp.fluid
+      if tf and candidates[tf.name] then
+        record_temp(tf.name, candidates[tf.name].def_t)
+      end
+    end
+  end
+
+  -- Pass 5: unfiltered generic boilers can heat any fluid up to min(unfiltered_boiler_max, max_t)
+  if unfiltered_boiler_max ~= nil then
+    for fname, c in pairs(candidates) do
+      if (not cache[fname].has_range) and c.def_t < unfiltered_boiler_max then
+        record_temp(fname, math.min(unfiltered_boiler_max, c.max_t))
+      end
+    end
+  end
+
+  return cache
+end
+
+---@param name string
+---@return boolean, number?
+local function fluid_temp_info(name)
+  local cache = ensure_fluid_temp_cache()
+  local entry = cache[name]
+  if entry ~= nil then
+    return entry.has_range, entry.default_temp
+  end
+  return false, nil
+end
+
+---@param name? string
+---@return boolean
+function M.is_multi_temp_fluid(name)
+  if not name then return false end
+  local has_range = fluid_temp_info(name)
+  return has_range
+end
+
+---@param fluid_id? string
+---@return string?
+function M.fluid_base_name(fluid_id)
+  if not fluid_id then return nil end
+  local sep = fluid_id:find("@", 1, true)
+  if sep then
+    return fluid_id:sub(1, sep - 1)
+  end
+  return fluid_id
+end
+
+---@param name? string
+---@param temperature? number
+---@return string?
+function M.format_fluid_id(name, temperature)
+  if not name then return nil end
+  local has_range = fluid_temp_info(name)
+  if has_range and temperature ~= nil then
+    return name .. "@" .. tostring(math.floor(temperature + 0.5))
+  end
+  return name
+end
+
+---@param fluid_id? string
+---@return boolean
+local function is_qualified_fluid_id(fluid_id)
+  if not fluid_id then return false end
+  if fluid_id:find("@", 1, true) ~= nil then
+    return true
+  end
+  local has_range = fluid_temp_info(fluid_id)
+  return not has_range
+end
+
+---@param fluid_a? string
+---@param fluid_b? string
+---@return boolean
+function M.check_fluid_conflict(fluid_a, fluid_b)
+  if fluid_a == nil or fluid_b == nil or fluid_a == fluid_b then
+    return false
+  end
+  local sep_a = fluid_a:find("@", 1, true)
+  local sep_b = fluid_b:find("@", 1, true)
+  local base_a = sep_a and fluid_a:sub(1, sep_a - 1) or fluid_a
+  local base_b = sep_b and fluid_b:sub(1, sep_b - 1) or fluid_b
+  if base_a ~= base_b then
+    return true
+  end
+  return (sep_a ~= nil) and (sep_b ~= nil)
+end
+
+---@param fluid_a? string
+---@param fluid_b? string
+---@return boolean
+function M.fluids_compatible(fluid_a, fluid_b)
+  return fluid_a ~= nil and fluid_b ~= nil and (not M.check_fluid_conflict(fluid_a, fluid_b))
+end
+
+---@param fluid_a? string
+---@param fluid_b? string
+---@return string?
+function M.merge_fluid_id(fluid_a, fluid_b)
+  if fluid_a == nil then return fluid_b end
+  if fluid_b == nil then return fluid_a end
+  if fluid_a == fluid_b then return fluid_a end
+  if fluid_a:find("@", 1, true) ~= nil then return fluid_a end
+  if fluid_b:find("@", 1, true) ~= nil then return fluid_b end
+  return fluid_a
+end
+
+---@param ent LuaEntity
+---@param idx integer
+---@param is_gh? boolean
+---@return LuaFluidBoxPrototype?
+local function get_single_fbp(ent, idx, is_gh)
+  if is_gh then
+    local gp = ent.ghost_prototype
+    local fbps = gp and gp.fluidbox_prototypes
+    return fbps and fbps[idx] or nil
+  end
+  local fbp = ent.get_fluid_box_prototype(idx)
+  if fbp and type(fbp) ~= "table" then
+    return fbp --[[@as LuaFluidBoxPrototype]]
+  end
+  local ep = ent.prototype
+  local fbps = ep and ep.fluidbox_prototypes
+  return fbps and fbps[idx] or nil
+end
+
+---@param ent LuaEntity
+---@param idx integer
+---@param fbp LuaFluidBoxPrototype?
+---@param fname string
+---@param def_t? number
+---@return number?
+local function read_recipe_fluid_temp(ent, idx, fbp, fname, def_t)
+  local recipe = ent.get_recipe()
+  if not recipe then return nil end
+
+  local ptype = fbp and fbp.production_type or nil
+  if ptype == "output" then
+    local products = recipe.products
+    if not products then return nil end
+    local found_any = false
+    local agreed_temp = nil
+    local agreed_int = nil
+    for i = 1, #products do
+      local p = products[i]
+      if p.type == "fluid" and p.name == fname then
+        local t = (p.temperature ~= nil) and p.temperature or def_t
+        if p.fluidbox_index == idx then
+          return t
+        end
+        if t ~= nil then
+          local ti = math.floor(t + 0.5)
+          if not found_any then
+            found_any = true
+            agreed_temp = t
+            agreed_int = ti
+          elseif agreed_int ~= ti then
+            return nil
+          end
+        end
+      end
+    end
+    return found_any and agreed_temp or nil
+  elseif ptype == "input" then
+    local ingredients = recipe.ingredients
+    if not ingredients then return nil end
+    local found_any = false
+    local agreed_temp = nil
+    local agreed_int = nil
+    for i = 1, #ingredients do
+      local ing = ingredients[i]
+      if ing.type == "fluid" and ing.name == fname then
+        local exact_t = nil
+        if ing.temperature ~= nil then
+          exact_t = ing.temperature
+        elseif ing.minimum_temperature ~= nil and ing.maximum_temperature ~= nil then
+          if math.floor(ing.minimum_temperature + 0.5) == math.floor(ing.maximum_temperature + 0.5) then
+            exact_t = ing.minimum_temperature
+          end
+        end
+        if ing.fluidbox_index == idx then
+          return exact_t
+        end
+        if exact_t == nil then
+          return nil
+        end
+        local ti = math.floor(exact_t + 0.5)
+        if not found_any then
+          found_any = true
+          agreed_temp = exact_t
+          agreed_int = ti
+        elseif agreed_int ~= ti then
+          return nil
+        end
+      end
+    end
+    return found_any and agreed_temp or nil
+  end
+  return nil
+end
+
 ---@param ent LuaEntity
 ---@param idx integer
 ---@return string?
@@ -42,7 +392,8 @@ local function read_mining_drill_fluid(ent, idx)
     if mp.products then
       for _, prod in ipairs(mp.products) do
         if prod.type == "fluid" and prod.name then
-          return prod.name
+          local _, def_t = fluid_temp_info(prod.name)
+          return M.format_fluid_id(prod.name, (prod.temperature ~= nil) and prod.temperature or def_t)
         end
       end
     end
@@ -54,22 +405,56 @@ end
 
 ---@param ent LuaEntity
 ---@param idx integer
+---@param is_gh? boolean
+---@param fbp? LuaFluidBoxPrototype
 ---@return string?
-local function read_special_entity_fluid(ent, idx)
-  local is_gh = (ent.type == "entity-ghost")
+local function read_special_entity_fluid(ent, idx, is_gh, fbp)
+  if is_gh == nil then
+    is_gh = (ent.type == "entity-ghost")
+  end
   local etype = is_gh and ent.ghost_type or ent.type
   if etype == "offshore-pump" then
     if not is_gh then
       local sf = ent.get_fluid_source_fluid()
-      if sf and sf ~= "" then return sf end
+      if sf and sf ~= "" then
+        local _, def_t = fluid_temp_info(sf)
+        return M.format_fluid_id(sf, def_t)
+      end
     end
   elseif etype == "infinity-pipe" then
     if not is_gh then
       local ipf = ent.get_infinity_pipe_filter()
-      if ipf and ipf.name then return ipf.name end
+      if ipf and ipf.name then
+        local _, def_t = fluid_temp_info(ipf.name)
+        return M.format_fluid_id(ipf.name, (ipf.temperature ~= nil) and ipf.temperature or def_t)
+      end
     end
   elseif etype == "mining-drill" then
     return read_mining_drill_fluid(ent, idx)
+  elseif etype == "boiler" or etype == "fusion-reactor" then
+    if fbp and fbp.production_type == "output" then
+      local flt = ent.get_fluid_filter(idx)
+      local fname = (flt and flt.name) or (fbp.filter and fbp.filter.name) or nil
+      if fname then
+        local proto = is_gh and ent.ghost_prototype or ent.prototype
+        local tt = proto and proto.target_temperature or nil
+        if tt ~= nil then
+          return M.format_fluid_id(fname, tt)
+        end
+      end
+    end
+  elseif etype == "assembling-machine" or etype == "furnace" then
+    local flt = ent.get_fluid_filter(idx)
+    local fname = (flt and flt.name) or (fbp and fbp.filter and fbp.filter.name) or nil
+    if fname then
+      local has_range, def_t = fluid_temp_info(fname)
+      if has_range then
+        local temp = read_recipe_fluid_temp(ent, idx, fbp, fname, def_t)
+        if temp ~= nil then
+          return M.format_fluid_id(fname, temp)
+        end
+      end
+    end
   end
   return nil
 end
@@ -84,20 +469,35 @@ local function read_direct_fluid(ent, idx, is_gh)
     is_gh = (ent.type == "entity-ghost")
   end
 
+  local has_seg = false
   if not is_gh then
     local f = ent.get_fluid(idx)
     if f and f.name then
-      return f.name
+      return M.format_fluid_id(f.name, f.temperature)
     end
-    if ent.has_fluid_segment(idx) then
+    has_seg = ent.has_fluid_segment(idx)
+    if has_seg then
       local sf = ent.get_fluid_segment_fluid(idx)
       if sf and sf.name then
-        return sf.name
+        return M.format_fluid_id(sf.name, sf.temperature)
       end
-      local sflt = ent.get_fluid_segment_filter(idx)
-      if sflt and sflt.name then
-        return sflt.name
-      end
+    end
+  end
+
+  local etype = is_gh and ent.ghost_type or ent.type
+  local fbp = nil
+  if etype ~= "pipe" and etype ~= "pipe-to-ground" and etype ~= "storage-tank" then
+    fbp = get_single_fbp(ent, idx, is_gh)
+    local spec = read_special_entity_fluid(ent, idx, is_gh, fbp)
+    if spec then
+      return spec
+    end
+  end
+
+  if has_seg then
+    local sflt = ent.get_fluid_segment_filter(idx)
+    if sflt and sflt.name then
+      return sflt.name
     end
   end
 
@@ -106,19 +506,10 @@ local function read_direct_fluid(ent, idx, is_gh)
     return flt.name
   end
 
-  local spec = read_special_entity_fluid(ent, idx)
-  if spec then
-    return spec
+  if fbp == nil and etype ~= "pipe" and etype ~= "pipe-to-ground" and etype ~= "storage-tank" then
+    fbp = get_single_fbp(ent, idx, is_gh)
   end
-
-  local fbp
-  if is_gh then
-    local gp = ent.ghost_prototype
-    fbp = gp and gp.fluidbox_prototypes and gp.fluidbox_prototypes[idx]
-  else
-    fbp = ent.get_fluid_box_prototype(idx)
-  end
-  if fbp and type(fbp) ~= "table" and fbp.filter and fbp.filter.name then
+  if fbp and fbp.filter and fbp.filter.name then
     return fbp.filter.name
   end
 
@@ -141,11 +532,21 @@ end
 ---@param skip_start_direct? boolean
 ---@param start_dry_seg_id? uint
 ---@param fluid_cache? CFH.FluidCache
+---@param initial_fallback? string
 ---@return string?, boolean
-local function resolve_fluid_from_box(start_ent, start_idx, skip_start_direct, start_dry_seg_id, fluid_cache)
+local function resolve_fluid_from_box(start_ent, start_idx, skip_start_direct, start_dry_seg_id, fluid_cache, initial_fallback)
+  local fallback = initial_fallback
   if not skip_start_direct then
     local direct = read_direct_fluid(start_ent, start_idx)
-    if direct then return direct, false end
+    if direct then
+      if is_qualified_fluid_id(direct) then
+        if fallback == nil or not M.check_fluid_conflict(fallback, direct) then
+          return direct, false
+        end
+      elseif fallback == nil then
+        fallback = direct
+      end
+    end
   end
 
   local graph = nil
@@ -225,7 +626,14 @@ local function resolve_fluid_from_box(start_ent, start_idx, skip_start_direct, s
               m.direct = read_direct_fluid(m.e, m.i) or false
             end
             if m.direct then
-              return m.direct --[[@as string]], false
+              local fn = m.direct --[[@as string]]
+              if is_qualified_fluid_id(fn) then
+                if fallback == nil or not M.check_fluid_conflict(fallback, fn) then
+                  return fn, false
+                end
+              elseif fallback == nil then
+                fallback = fn
+              end
             end
           end
           if next_depth > MAX_FLUID_BFS_DEPTH then
@@ -238,7 +646,7 @@ local function resolve_fluid_from_box(start_ent, start_idx, skip_start_direct, s
         end
       end
     end
-    return nil, exhausted
+    return fallback, exhausted
   end
 
   local visited = {}
@@ -269,7 +677,15 @@ local function resolve_fluid_from_box(start_ent, start_idx, skip_start_direct, s
                 and (ne.get_fluid_segment_id(nidx) == start_dry_seg_id)
               if not same_dry_seg then
                 local fn = read_direct_fluid(ne, nidx)
-                if fn then return fn, false end
+                if fn then
+                  if is_qualified_fluid_id(fn) then
+                    if fallback == nil or not M.check_fluid_conflict(fallback, fn) then
+                      return fn, false
+                    end
+                  elseif fallback == nil then
+                    fallback = fn
+                  end
+                end
               end
               if next_depth > MAX_FLUID_BFS_DEPTH then
                 exhausted = true
@@ -287,7 +703,7 @@ local function resolve_fluid_from_box(start_ent, start_idx, skip_start_direct, s
   if head <= #queue then
     exhausted = true
   end
-  return nil, exhausted
+  return fallback, exhausted
 end
 
 ---@param entity LuaEntity?
@@ -314,8 +730,9 @@ function M.get_entity_fluid_id(entity, skip_ghost_scan, fluid_cache)
   if (not is_gh) and cnt == 1 then
     local f = entity.get_fluid(1)
     if f and f.name then
-      if uid and fluid_cache then fluid_cache.by_uid[uid] = f.name end
-      return f.name
+      local fn = M.format_fluid_id(f.name, f.temperature)
+      if fn and uid and fluid_cache then fluid_cache.by_uid[uid] = fn end
+      return fn
     end
 
     local has_seg = entity.has_fluid_segment(1)
@@ -330,38 +747,61 @@ function M.get_entity_fluid_id(entity, skip_ghost_scan, fluid_cache)
     if has_seg then
       local sf = entity.get_fluid_segment_fluid(1)
       if sf and sf.name then
-        fn = sf.name
-      else
+        fn = M.format_fluid_id(sf.name, sf.temperature)
+        if fn then
+          if uid and fluid_cache then fluid_cache.by_uid[uid] = fn end
+          if seg_id and fluid_cache then fluid_cache.by_seg[seg_id] = fn end
+          return fn
+        end
+      end
+    end
+
+    local etype = entity.type
+    if etype == "pipe" or etype == "pipe-to-ground" or etype == "storage-tank" then
+      if has_seg then
         local sflt = entity.get_fluid_segment_filter(1)
         if sflt and sflt.name then
           fn = sflt.name
         end
       end
-    end
-    if not fn then
-      local flt = entity.get_fluid_filter(1)
-      if flt and flt.name then
-        fn = flt.name
-      else
-        local etype = entity.type
-        if etype ~= "pipe" and etype ~= "pipe-to-ground" then
-          fn = read_special_entity_fluid(entity, 1)
-          if not fn then
-            local fbp = entity.get_fluid_box_prototype(1)
-            if fbp and type(fbp) ~= "table" and fbp.filter and fbp.filter.name then
-              fn = fbp.filter.name
-            end
-          end
+      if not fn then
+        local flt = entity.get_fluid_filter(1)
+        if flt and flt.name then
+          fn = flt.name
+        end
+      end
+    else
+      local fbp = get_single_fbp(entity, 1, false)
+      fn = read_special_entity_fluid(entity, 1, false, fbp)
+      if not fn and has_seg then
+        local sflt = entity.get_fluid_segment_filter(1)
+        if sflt and sflt.name then
+          fn = sflt.name
+        end
+      end
+      if not fn then
+        local flt = entity.get_fluid_filter(1)
+        if flt and flt.name then
+          fn = flt.name
+        elseif fbp and fbp.filter and fbp.filter.name then
+          fn = fbp.filter.name
         end
       end
     end
-    local exhausted = false
-    if not fn then
-      fn, exhausted = resolve_fluid_from_box(entity, 1, true, seg_id, fluid_cache)
-    end
-    if fn then
+
+    if is_qualified_fluid_id(fn) then
       if uid and fluid_cache then fluid_cache.by_uid[uid] = fn end
       if seg_id and fluid_cache then fluid_cache.by_seg[seg_id] = fn end
+      return fn
+    end
+
+    local exhausted = false
+    fn, exhausted = resolve_fluid_from_box(entity, 1, true, seg_id, fluid_cache, fn)
+    if fn then
+      if (not exhausted) or is_qualified_fluid_id(fn) then
+        if uid and fluid_cache then fluid_cache.by_uid[uid] = fn end
+        if seg_id and fluid_cache then fluid_cache.by_seg[seg_id] = fn end
+      end
       return fn
     end
     if uid and fluid_cache and not skip_ghost_scan and not exhausted then
@@ -373,17 +813,22 @@ function M.get_entity_fluid_id(entity, skip_ghost_scan, fluid_cache)
     return nil
   end
 
+  local fallback = nil
   for i = 1, cnt do
     local fn = read_direct_fluid(entity, i, is_gh)
     if fn then
-      if fluid_cache then
-        if uid then fluid_cache.by_uid[uid] = fn end
-        if (not is_gh) and cnt == 1 and entity.has_fluid_segment(i) then
-          local seg_id = entity.get_fluid_segment_id(i)
-          if seg_id then fluid_cache.by_seg[seg_id] = fn end
+      if is_qualified_fluid_id(fn) then
+        if fluid_cache then
+          if uid then fluid_cache.by_uid[uid] = fn end
+          if (not is_gh) and cnt == 1 and entity.has_fluid_segment(i) then
+            local seg_id = entity.get_fluid_segment_id(i)
+            if seg_id then fluid_cache.by_seg[seg_id] = fn end
+          end
         end
+        return fn
+      elseif fallback == nil then
+        fallback = fn
       end
-      return fn
     end
   end
 
@@ -394,17 +839,23 @@ function M.get_entity_fluid_id(entity, skip_ghost_scan, fluid_cache)
     if seg_id and fluid_cache and fluid_cache.by_seg[seg_id] ~= nil then
       fn = fluid_cache.by_seg[seg_id] or nil
     else
-      fn, ex = resolve_fluid_from_box(entity, i, true, seg_id, fluid_cache)
+      fn, ex = resolve_fluid_from_box(entity, i, true, seg_id, fluid_cache, fallback)
       if ex then
         any_exhausted = true
       end
-      if seg_id and fluid_cache and not ex then
+      if seg_id and fluid_cache and (not ex or is_qualified_fluid_id(fn)) then
         fluid_cache.by_seg[seg_id] = fn or false
       end
     end
     if fn then
-      if uid and fluid_cache then fluid_cache.by_uid[uid] = fn end
-      return fn
+      if is_qualified_fluid_id(fn) then
+        if fallback == nil or not M.check_fluid_conflict(fallback, fn) then
+          if uid and fluid_cache then fluid_cache.by_uid[uid] = fn end
+          return fn
+        end
+      elseif fallback == nil then
+        fallback = fn
+      end
     end
   end
 
@@ -413,9 +864,12 @@ function M.get_entity_fluid_id(entity, skip_ghost_scan, fluid_cache)
     local self_cat = shared.tier_connection_category(info.tier)
     if info.kind == "gtu" then
       local adj = M.get_adjacent_surface_fluid(entity.surface, entity.position, entity.direction, self_cat)
-      if adj then
-        if uid and fluid_cache then fluid_cache.by_uid[uid] = adj end
-        return adj
+      if adj and (fallback == nil or not M.check_fluid_conflict(fallback, adj)) then
+        fallback = M.merge_fluid_id(fallback, adj)
+        if is_qualified_fluid_id(fallback) then
+          if uid and fluid_cache then fluid_cache.by_uid[uid] = fallback end
+          return fallback
+        end
       end
     end
     if (not skip_ghost_scan) and is_gh and entity.surface and entity.surface.valid then
@@ -424,13 +878,23 @@ function M.get_entity_fluid_id(entity, skip_ghost_scan, fluid_cache)
       for _, dir in ipairs(shared.DIR_ORDER) do
         if shared.has_bit(wmask, shared.dir_to_bit(dir)) then
           local hit = M.scan_opposing_pipe(entity.surface, entity.position, dir, reach, true, self_cat, false, true, fluid_cache)
-          if hit and hit.in_range and hit.fluid_id then
-            if uid and fluid_cache then fluid_cache.by_uid[uid] = hit.fluid_id end
-            return hit.fluid_id
+          if hit and hit.in_range and hit.fluid_id
+            and (fallback == nil or not M.check_fluid_conflict(fallback, hit.fluid_id)) then
+            fallback = M.merge_fluid_id(fallback, hit.fluid_id)
+            if is_qualified_fluid_id(fallback) then
+              if uid and fluid_cache then fluid_cache.by_uid[uid] = fallback end
+              return fallback
+            end
           end
         end
       end
     end
+  end
+  if fallback ~= nil then
+    if uid and fluid_cache and not skip_ghost_scan and not any_exhausted then
+      fluid_cache.by_uid[uid] = fallback
+    end
+    return fallback
   end
   if uid and fluid_cache and not skip_ghost_scan and not any_exhausted then
     fluid_cache.by_uid[uid] = false
@@ -460,11 +924,11 @@ function M.get_live_pipeline_fluid(entity)
     local fname = nil
     local f = entity.get_fluid(i)
     if f and f.name and (f.amount or 0) > 0 then
-      fname = f.name
+      fname = M.format_fluid_id(f.name, f.temperature)
     elseif entity.has_fluid_segment(i) then
       local sf = entity.get_fluid_segment_fluid(i)
       if sf and sf.name and (sf.amount or 0) > 0 then
-        fname = sf.name
+        fname = M.format_fluid_id(sf.name, sf.temperature)
       end
     end
     if fname then
@@ -647,6 +1111,7 @@ function M.get_adjacent_surface_fluid(surface, pos, surface_dir, expected_cat)
   -- Use a 1x1 tile box so entities with shrunk collision boxes (e.g. squeak-through-2) are still found
   local adj_area = { { adj_pos.x - 0.5, adj_pos.y - 0.5 }, { adj_pos.x + 0.5, adj_pos.y + 0.5 } }
   local adj_list = surface.find_entities_filtered({ area = adj_area })
+  local fallback = nil
   for _, adj in ipairs(adj_list) do
     if adj.valid and not shared.is_transient_entity(ports.effective_name(adj)) then
       local cnt = adj.fluids_count
@@ -660,7 +1125,13 @@ function M.get_adjacent_surface_fluid(surface, pos, surface_dir, expected_cat)
                   and math.floor(c.target_position.x) == tx
                   and math.floor(c.target_position.y) == ty then
                   local fn = resolve_fluid_from_box(adj, idx)
-                  if fn then return fn end
+                  if fn then
+                    if is_qualified_fluid_id(fn) then
+                      return fn
+                    elseif fallback == nil then
+                      fallback = fn
+                    end
+                  end
                 end
               end
             end
@@ -669,14 +1140,7 @@ function M.get_adjacent_surface_fluid(surface, pos, surface_dir, expected_cat)
       end
     end
   end
-  return nil
-end
-
----@param fluid_a? string
----@param fluid_b? string
----@return boolean
-function M.check_fluid_conflict(fluid_a, fluid_b)
-  return fluid_a ~= nil and fluid_b ~= nil and fluid_a ~= fluid_b
+  return fallback
 end
 
 ---@param peer_fluid? string
@@ -686,11 +1150,11 @@ function M.fluid_preference_score(peer_fluid, preferred_fluid)
   if not preferred_fluid then
     return 1
   end
-  if peer_fluid == preferred_fluid then
-    return 2
-  end
   if peer_fluid == nil then
     return 1
+  end
+  if peer_fluid == preferred_fluid or not M.check_fluid_conflict(peer_fluid, preferred_fluid) then
+    return 2
   end
   return 0
 end
@@ -722,14 +1186,14 @@ function M.get_planned_fluid_id(entity, fluid_cache)
   end
 
   local f = M.get_entity_fluid_id(entity, false, cache)
-  if f then
+  if is_qualified_fluid_id(f) then
     if uid then
       cache.planned_by_uid = cache.planned_by_uid or {}
       cache.planned_by_uid[uid] = f
     end
     return f
   end
-  if ports.is_ghost(entity) then return nil end
+  if ports.is_ghost(entity) then return f end
 
   local pw, pinfo, has_upgrade = ports.get_planned_world_mask(entity)
   if has_upgrade and pinfo and entity.surface and entity.surface.valid then
@@ -739,13 +1203,15 @@ function M.get_planned_fluid_id(entity, fluid_cache)
     end
     local self_cat = shared.tier_connection_category(pinfo.tier)
     local reach = shared.tier_distance(pinfo.tier, pinfo.kind)
-    local found_fluid = nil
+    local found_fluid = f
     for _, dir in ipairs(shared.DIR_ORDER) do
       if shared.has_bit(pw, shared.dir_to_bit(dir)) then
         local hit = M.scan_opposing_pipe(entity.surface, entity.position, dir, reach, true, self_cat, true, false, cache)
-        if hit and hit.in_range and hit.fluid_id then
-          found_fluid = hit.fluid_id
-          break
+        if hit and hit.in_range and hit.fluid_id and (not M.check_fluid_conflict(f, hit.fluid_id)) then
+          found_fluid = M.merge_fluid_id(found_fluid, hit.fluid_id)
+          if is_qualified_fluid_id(found_fluid) then
+            break
+          end
         end
       end
     end
@@ -758,9 +1224,9 @@ function M.get_planned_fluid_id(entity, fluid_cache)
   end
   if uid then
     cache.planned_by_uid = cache.planned_by_uid or {}
-    cache.planned_by_uid[uid] = false
+    cache.planned_by_uid[uid] = f or false
   end
-  return nil
+  return f
 end
 
 ---@param recent_rank integer
@@ -774,7 +1240,7 @@ function M.allow_mid_span_split(recent_rank, _source_fluid, preferred_fluid, pee
   end
   -- Intentionally uses preferred_fluid (active cursor fluid) rather than per-tile source_fluid
   -- so mid-span auto-splitting preserves 1:1 parity with guides.lua (Rule of Guides #1, tested by V36c).
-  return preferred_fluid ~= nil and peer_fluid ~= nil and preferred_fluid == peer_fluid
+  return M.fluids_compatible(preferred_fluid, peer_fluid)
 end
 
 -- Check whether a connected span endpoint is eligible to split mid-span (symmetrically from either end).

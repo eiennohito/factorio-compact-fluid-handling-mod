@@ -39,6 +39,11 @@ local GRID_STEP = {
 local DIR_DX = { [D.north] = 0, [D.east] = 1, [D.south] = 0, [D.west] = -1 }
 local DIR_DY = { [D.north] = -1, [D.east] = 0, [D.south] = 1, [D.west] = 0 }
 
+local format_fluid_id = core.format_fluid_id
+local check_fluid_conflict = core.check_fluid_conflict
+local fluids_compatible = core.fluids_compatible
+local fluid_preference_score = core.fluid_preference_score
+
 M.DEFAULT_SEARCH_RADIUS = 32
 
 ---@param player_index integer
@@ -333,9 +338,9 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
       if (not rec.is_ghost) and rec.is_single_fb then
         local f = ent.get_fluid(1)
         if f and f.name then
-          local fn = f.name
+          local fn = format_fluid_id(f.name, f.temperature)
           rec.fluid_id = fn
-          rec.pref = (active_fluid == nil) and 1 or ((fn == active_fluid) and 2 or 0)
+          rec.pref = fluid_preference_score(fn, active_fluid)
           rec.fluid_loaded = true
           return fn, rec.pref
         end
@@ -344,7 +349,7 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
         and core.get_planned_fluid_id(ent, fluid_cache)
         or core.get_entity_fluid_id(ent, false, fluid_cache)
       rec.fluid_id = fn
-      rec.pref = (active_fluid == nil) and 1 or ((fn == active_fluid) and 2 or ((fn == nil) and 1 or 0))
+      rec.pref = fluid_preference_score(fn, active_fluid)
       rec.fluid_loaded = true
     end
     return rec.fluid_id, rec.pref
@@ -654,7 +659,7 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
       return false
     end
     local r_fluid = get_rec_fluid(rec)
-    if active_fluid ~= nil and r_fluid == active_fluid then
+    if fluids_compatible(active_fluid, r_fluid) then
       return true
     end
     if (not has_recent) and (r_fluid ~= nil) then
@@ -667,7 +672,7 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
         return true
       end
       if r_fluid == nil and active_fluid ~= nil then
-        return get_rec_fluid(peer) == active_fluid
+        return fluids_compatible(active_fluid, get_rec_fluid(peer))
       end
     end
     return false
@@ -910,7 +915,7 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
               ensure_self_fluid()
               if (not blocks_axis) or (self_fluid ~= nil) then
                 local c_fluid, c_pref = get_rec_fluid(cand)
-                local has_conflict = (self_fluid ~= nil and c_fluid ~= nil and self_fluid ~= c_fluid)
+                local has_conflict = check_fluid_conflict(self_fluid, c_fluid)
                 local is_blocked_midspan = false
                 if (not is_flow_control) and has_opp and has_conflict then
                   if band(get_rec_conn_mask(cand), opp_bit) ~= 0
@@ -943,7 +948,7 @@ function M.build_dummy_specs(surface, center_pos, held, search_radius, exclude_e
                 ensure_self_fluid()
                 if self_fluid ~= nil then
                   local c_fluid, c_pref = get_rec_fluid(cand)
-                  if c_fluid ~= nil and self_fluid ~= c_fluid then
+                  if check_fluid_conflict(self_fluid, c_fluid) then
                     local c_reach = (cand.reach_by_dir and cand.reach_by_dir[opp_dir]) or cand.reach
                     local is_blocked_midspan = (not is_flow_control)
                       and (band(get_rec_conn_mask(cand), opp_bit) ~= 0)

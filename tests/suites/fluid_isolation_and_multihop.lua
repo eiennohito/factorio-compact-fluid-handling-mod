@@ -2,6 +2,7 @@
 
 local shared = require("shared")
 local core = require("scripts.core")
+local guides = require("scripts.guides")
 
 local D = defines.direction
 ---@type CFH.TestCase[]
@@ -414,7 +415,7 @@ table.insert(cases, {
     real_a.add_fluid(1, { name = ctx.FLUID_A, amount = 50 })
     local gh_utu = surface.create_entity({ name = "entity-ghost", inner_name = shared.entity_name(t1_id, "utu", 8), position = { 4.5, 0.5 }, direction = D.north, force = "player" })
     local resolved = core.get_entity_fluid_id(gh_utu)
-    return (resolved == ctx.FLUID_A), string.format("resolved=%s", tostring(resolved))
+    return (core.fluid_base_name(resolved) == ctx.FLUID_A), string.format("resolved=%s", tostring(resolved))
   end,
 })
 
@@ -454,10 +455,256 @@ table.insert(cases, {
     local r_far135 = core.get_entity_fluid_id(far135, false, fc135)
     local r_near135 = core.get_entity_fluid_id(near135, false, fc135)
 
-    local ok = (r_far20 == FLUID_A) and (r_near20 == FLUID_A)
-      and (r_far135 == nil) and (r_near135 == FLUID_A)
+    local ok = (core.fluid_base_name(r_far20) == FLUID_A) and (core.fluid_base_name(r_near20) == FLUID_A)
+      and (r_far135 == nil) and (core.fluid_base_name(r_near135) == FLUID_A)
     return ok, string.format("far20=%s near20=%s far135=%s near135=%s",
       tostring(r_far20), tostring(r_near20), tostring(r_far135), tostring(r_near135))
+  end,
+})
+
+table.insert(cases, {
+  name = "temperature_aware_autoconnect_and_guides",
+  description = "Autoconnect and guides distinguish multi-temperature fluids, keep unqualified filters compatible, and infer dry boiler/exchanger temperatures",
+  run = function(ctx)
+    local surface = ctx.surface
+    local player = ctx.player
+    local t1_id = ctx.t1_id
+    local reg_pipe = ctx.reg_pipe
+
+    -- Pick a multi-temperature fluid dynamically using prototype-based detection (prefer steam)
+    local multi_fluid = nil
+    local multi_cnt = 0
+    local t_low, t_high = nil, nil
+    for fname in pairs(prototypes.fluid) do
+      if core.is_multi_temp_fluid(fname) then
+        multi_cnt = multi_cnt + 1
+        if not multi_fluid then
+          multi_fluid = fname
+        end
+      end
+    end
+    local steam_p = prototypes.fluid["steam"]
+    if steam_p and core.is_multi_temp_fluid("steam") then
+      multi_fluid = "steam"
+      t_low = math.floor(steam_p.default_temperature + 0.5)
+      if steam_p.max_temperature >= 500 then
+        t_high = 500
+        if t_low < 165 and steam_p.max_temperature > 165 then
+          t_low = 165
+        end
+      else
+        t_high = math.floor(steam_p.max_temperature + 0.5)
+      end
+    elseif multi_fluid then
+      local fp = prototypes.fluid[multi_fluid]
+      t_low = math.floor(fp.default_temperature + 0.5)
+      t_high = math.floor(fp.max_temperature + 0.5)
+    end
+    if not multi_fluid then
+      return true, "skipped (no multi-temperature fluid)"
+    end
+
+    local water_mt = prototypes.fluid["water"] and core.is_multi_temp_fluid("water") or false
+    local is_vanilla_fluids = (not script.active_mods["nullius"])
+      and (not script.active_mods["bobplates"])
+      and (not script.active_mods["angelsrefining"])
+    local single_temp_ok = true
+    if is_vanilla_fluids then
+      single_temp_ok = core.is_multi_temp_fluid("steam")
+        and (not water_mt)
+        and (core.format_fluid_id("water", 15) == "water")
+    end
+
+    local id_low = core.format_fluid_id(multi_fluid, t_low)
+    local id_high = core.format_fluid_id(multi_fluid, t_high)
+    local id_drift = core.format_fluid_id(multi_fluid, t_high - 0.001)
+
+    -- 1. Helper semantics
+    local helper_ok = (id_low == multi_fluid .. "@" .. tostring(t_low))
+      and (id_high == multi_fluid .. "@" .. tostring(t_high))
+      and (id_drift == id_high)
+      and (core.fluid_base_name(id_high) == multi_fluid)
+      and (core.check_fluid_conflict(id_low, id_high) == true)
+      and (core.check_fluid_conflict(id_high, multi_fluid) == false)
+      and (core.check_fluid_conflict(multi_fluid, id_low) == false)
+      and (core.fluids_compatible(id_high, multi_fluid) == true)
+      and (core.fluids_compatible(id_low, id_high) == false)
+      and (core.merge_fluid_id(multi_fluid, id_high) == id_high)
+      and (core.merge_fluid_id(id_high, multi_fluid) == id_high)
+      and (core.fluid_preference_score(id_high, id_high) == 2)
+      and (core.fluid_preference_score(multi_fluid, id_high) == 2)
+      and (core.fluid_preference_score(id_low, id_high) == 0)
+      and (core.fluid_preference_score(nil, id_high) == 1)
+
+    -- Helper to re-fetch CFH connector entity at a tile after peer mutation
+    local function find_cfh_at(x, y)
+      local list = surface.find_entities_filtered({ position = { x, y }, radius = 0.2 })
+      for _, e in ipairs(list) do
+        if e.valid and shared.parse_entity_name(e.name) then
+          return e
+        end
+      end
+      return nil
+    end
+
+    -- 2. Live filled connectors at t_low vs t_high: direct GTU refuses cross-temp and links matching temp
+    local gtu_item = shared.user_item_name(t1_id, "gtu")
+    local utu_item = shared.user_item_name(t1_id, "utu")
+    player.get_main_inventory().insert({ name = gtu_item, count = 20 })
+    player.get_main_inventory().insert({ name = utu_item, count = 20 })
+
+    local p_low_src = surface.create_entity({ name = reg_pipe, position = { -60.5, 49.5 }, force = "player" })
+    p_low_src.add_fluid(1, { name = multi_fluid, amount = 50, temperature = t_low })
+    local p_high_peer = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 0), position = { -57.5, 50.5 }, direction = D.north, force = "player" })
+    p_high_peer.add_fluid(1, { name = multi_fluid, amount = 50, temperature = t_high })
+    local p_low_peer = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 0), position = { -63.5, 50.5 }, direction = D.north, force = "player" })
+    p_low_peer.add_fluid(1, { name = multi_fluid, amount = 50, temperature = t_low })
+    local gtu_mid = ctx.sim_build(gtu_item, { -60.5, 50.5 }, D.north)
+    local p_low_after = find_cfh_at(-63.5, 50.5)
+    local p_high_after = find_cfh_at(-57.5, 50.5)
+    local live_sep_ok = (gtu_mid ~= nil and gtu_mid.valid)
+      and (core.get_connector_world_mask(gtu_mid) == 8)
+      and (p_low_after ~= nil and core.get_connector_world_mask(p_low_after) == 2)
+      and (p_high_after ~= nil and core.get_connector_world_mask(p_high_after) == 0)
+
+    -- 3. 2D perpendicular conflict (N = t_low, E = t_high) -> 0; hovering t_high pipe seeds cursor_fluid and picks E only
+    local n_low = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 4), position = { -40.5, 67.5 }, direction = D.north, force = "player" })
+    n_low.add_fluid(1, { name = multi_fluid, amount = 50, temperature = t_low })
+    local e_high = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 8), position = { -36.5, 70.5 }, direction = D.north, force = "player" })
+    e_high.add_fluid(1, { name = multi_fluid, amount = 50, temperature = t_high })
+    local proj_ambig = core.compute_projected_mask(surface, { -40.5, 70.5 }, t1_id, "utu", D.north, nil, nil)
+
+    local hover_pipe = surface.create_entity({ name = reg_pipe, position = { -40.5, 75.5 }, force = "player" })
+    hover_pipe.add_fluid(1, { name = multi_fluid, amount = 50, temperature = t_high })
+    storage.cursor_fluid = storage.cursor_fluid or {}
+    storage.cursor_tier = storage.cursor_tier or {}
+    storage.cursor_fluid[player.index] = nil
+    storage.cursor_tier[player.index] = nil
+    player.selected = hover_pipe
+    local reach = shared.tier_distance(t1_id, "utu")
+    local held_utu = {
+      tier = t1_id,
+      kind = "utu",
+      reach = reach,
+      category = shared.tier_connection_category(t1_id),
+      parsed = { tier = t1_id, kind = "utu", is_auto = true, user_item = utu_item },
+    }
+    core.update_cursor_fluid_on_cursor_change(player, held_utu, false)
+    local seeded = storage.cursor_fluid[player.index]
+    local proj_seeded = core.compute_projected_mask(surface, { -40.5, 70.5 }, t1_id, "utu", D.north, nil, seeded)
+    local conflict_2d_ok = (proj_ambig == 0) and (seeded == id_high) and (proj_seeded == 2)
+
+    -- 4. Float-drift pipe connects cleanly to exact t_high pipe
+    local drift_a = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 0), position = { -20.5, 90.5 }, direction = D.north, force = "player" })
+    drift_a.add_fluid(1, { name = multi_fluid, amount = 50, temperature = t_high - 0.001 })
+    local drift_b = ctx.sim_build(utu_item, { -17.5, 90.5 }, D.north)
+    local drift_a_after = find_cfh_at(-20.5, 90.5)
+    local drift_ok = (drift_b ~= nil and drift_b.valid)
+      and (drift_a_after ~= nil and core.get_connector_world_mask(drift_a_after) == 2)
+      and (core.get_connector_world_mask(drift_b) == 8)
+
+    -- 5. Qualified vs unqualified wildcard: dry filtered pump GTU connects to t_high, refines locked fluid, rejects t_low
+    local pump_name = prototypes.entity["pump"] and "pump" or nil
+    if not pump_name then
+      for ename, ep in pairs(prototypes.entity) do
+        if ep.type == "pump" and ep.tile_width == 1 and ep.tile_height == 2 then
+          pump_name = ename
+          break
+        end
+      end
+    end
+    local wildcard_ok = true
+    if pump_name then
+      local pump = surface.create_entity({ name = pump_name, position = { 5.5, 109.0 }, direction = D.north, force = "player" })
+      pump.set_fluid_filter(1, multi_fluid)
+      local high_peer = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 0), position = { 8.5, 110.5 }, direction = D.north, force = "player" })
+      high_peer.add_fluid(1, { name = multi_fluid, amount = 50, temperature = t_high })
+      local low_peer = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 0), position = { 5.5, 113.5 }, direction = D.north, force = "player" })
+      low_peer.add_fluid(1, { name = multi_fluid, amount = 50, temperature = t_low })
+      local wc_gtu = ctx.sim_build(gtu_item, { 5.5, 110.5 }, D.north)
+      local high_after = find_cfh_at(8.5, 110.5)
+      local low_after = find_cfh_at(5.5, 113.5)
+      local wc_fluid = wc_gtu and wc_gtu.valid and core.get_entity_fluid_id(wc_gtu) or nil
+      wildcard_ok = (wc_gtu ~= nil and wc_gtu.valid)
+        and (core.get_connector_world_mask(wc_gtu) == 2)
+        and (high_after ~= nil and core.get_connector_world_mask(high_after) == 8)
+        and (low_after ~= nil and core.get_connector_world_mask(low_after) == 0)
+        and (wc_fluid == id_high)
+    end
+
+    -- 6. Guide parity: opposing t_low/t_high clip; opposing t_high/unqualified dry filter do NOT clip
+    local g_low = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 0), position = { -60.5, 130.5 }, direction = D.north, force = "player" })
+    g_low.add_fluid(1, { name = multi_fluid, amount = 50, temperature = t_low })
+    local g_high = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 0), position = { -55.5, 130.5 }, direction = D.north, force = "player" })
+    g_high.add_fluid(1, { name = multi_fluid, amount = 50, temperature = t_high })
+    local specs_clip = guides.build_dummy_specs(surface, { x = -58.0, y = 130.5 }, held_utu, nil, nil, nil, nil)
+    local d_low = ctx.specs_for(specs_clip, g_low.position)
+    local d_high = ctx.specs_for(specs_clip, g_high.position)
+    local low_east_dist = d_low[D.east]
+    local high_west_dist = d_high[D.west]
+    local guide_clip_ok = (low_east_dist ~= nil and low_east_dist < 4)
+      and (high_west_dist ~= nil and high_west_dist < 4)
+
+    local guide_wc_ok = true
+    if pump_name then
+      local g_pump = surface.create_entity({ name = pump_name, position = { -20.5, 149.0 }, direction = D.north, force = "player" })
+      g_pump.set_fluid_filter(1, multi_fluid)
+      local g_wc = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 0), position = { -20.5, 150.5 }, direction = D.north, force = "player" })
+      local g_h2 = surface.create_entity({ name = shared.entity_name(t1_id, "utu", 0), position = { -15.5, 150.5 }, direction = D.north, force = "player" })
+      g_h2.add_fluid(1, { name = multi_fluid, amount = 50, temperature = t_high })
+      local specs_wc = guides.build_dummy_specs(surface, { x = -18.0, y = 150.5 }, held_utu, nil, nil, nil, nil)
+      local d_wc = ctx.specs_for(specs_wc, g_wc.position)
+      local d_h2 = ctx.specs_for(specs_wc, g_h2.position)
+      local wc_east_dist = d_wc[D.east]
+      local h2_west_dist = d_h2[D.west]
+      guide_wc_ok = (wc_east_dist == 4) and (h2_west_dist == 4) and (g_wc.valid and g_h2.valid)
+    end
+
+    -- 7. Dry boiler (165°C) vs dry heat-exchanger (500°C) + turbine + ghost heat-exchanger
+    local dry_boiler_ok = true
+    local dry_boiler_msg = "skipped"
+    if multi_fluid == "steam" and prototypes.entity["boiler"] and prototypes.entity["heat-exchanger"] then
+      local boiler = surface.create_entity({ name = "boiler", position = { -40.5, 175.0 }, direction = D.north, force = "player" })
+      local b_gtu = ctx.sim_build(gtu_item, { -40.5, 173.5 }, D.south)
+
+      local he = surface.create_entity({ name = "heat-exchanger", position = { -35.5, 175.0 }, direction = D.north, force = "player" })
+      local he_pipe = surface.create_entity({ name = reg_pipe, position = { -35.5, 173.5 }, force = "player" })
+      local turb = prototypes.entity["steam-turbine"]
+        and surface.create_entity({ name = "steam-turbine", position = { -35.5, 170.5 }, direction = D.north, force = "player" })
+        or nil
+      local he_gtu = ctx.sim_build(gtu_item, { -36.5, 173.5 }, D.east)
+
+      local b_id = b_gtu and b_gtu.valid and core.get_entity_fluid_id(b_gtu) or nil
+      local he_id = he_gtu and he_gtu.valid and core.get_entity_fluid_id(he_gtu) or nil
+
+      local gh_he = surface.create_entity({ name = "entity-ghost", inner_name = "heat-exchanger", position = { -25.5, 175.0 }, direction = D.north, force = "player" })
+      local gh_gtu = surface.create_entity({ name = shared.entity_name(t1_id, "gtu", 0), position = { -25.5, 173.5 }, direction = D.south, force = "player" })
+      local gh_he_id = core.get_entity_fluid_id(gh_gtu)
+
+      dry_boiler_ok = (boiler ~= nil and he ~= nil and he_pipe ~= nil and gh_he ~= nil)
+        and (b_id == "steam@165")
+        and (he_id == "steam@500")
+        and (gh_he_id == "steam@500")
+        and (core.get_connector_world_mask(b_gtu) == 0)
+        and (core.get_connector_world_mask(he_gtu) == 0)
+      dry_boiler_msg = string.format("b=%s he=%s gh=%s bm=%d hem=%d turb=%s",
+        tostring(b_id), tostring(he_id), tostring(gh_he_id),
+        b_gtu and core.get_connector_world_mask(b_gtu) or -1,
+        he_gtu and core.get_connector_world_mask(he_gtu) or -1,
+        tostring(turb ~= nil))
+    end
+
+    local ok = single_temp_ok and helper_ok and live_sep_ok and conflict_2d_ok and drift_ok
+      and wildcard_ok and guide_clip_ok and guide_wc_ok and dry_boiler_ok
+    return ok, string.format(
+      "fluid=%s(%d/%d) mt_cnt=%d water_mt=%s single=%s helper=%s sep=%s 2d=%s(a=%d,s=%s,p=%d) drift=%s wc=%s gclip=%s(e=%s,w=%s,r=%d) gwc=%s dry=%s(%s)",
+      multi_fluid, t_low, t_high, multi_cnt, tostring(water_mt), tostring(single_temp_ok),
+      tostring(helper_ok), tostring(live_sep_ok),
+      tostring(conflict_2d_ok), proj_ambig, tostring(seeded), proj_seeded,
+      tostring(drift_ok), tostring(wildcard_ok),
+      tostring(guide_clip_ok), tostring(low_east_dist), tostring(high_west_dist), reach,
+      tostring(guide_wc_ok), tostring(dry_boiler_ok), dry_boiler_msg
+    )
   end,
 })
 

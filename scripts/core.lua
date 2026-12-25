@@ -56,6 +56,11 @@ M.get_live_pipeline_fluid = fluid_scan.get_live_pipeline_fluid
 M.update_cursor_fluid_on_cursor_change = fluid_scan.update_cursor_fluid_on_cursor_change
 M.scan_opposing_pipe = fluid_scan.scan_opposing_pipe
 M.get_adjacent_surface_fluid = fluid_scan.get_adjacent_surface_fluid
+M.is_multi_temp_fluid = fluid_scan.is_multi_temp_fluid
+M.format_fluid_id = fluid_scan.format_fluid_id
+M.fluid_base_name = fluid_scan.fluid_base_name
+M.fluids_compatible = fluid_scan.fluids_compatible
+M.merge_fluid_id = fluid_scan.merge_fluid_id
 M.check_fluid_conflict = fluid_scan.check_fluid_conflict
 M.fluid_preference_score = fluid_scan.fluid_preference_score
 M.is_higher_priority_score = fluid_scan.is_higher_priority_score
@@ -513,7 +518,8 @@ local function select_autoconnect_candidates(cands, source_fluid)
   local skip_top_ambiguous = false
   local top_pref, top_rank = nil, nil
   if (not source_fluid) and #cands >= 2 then
-    local first_f = nil
+    local top_fluid = nil
+    local top_fluid_dir = nil
     for _, c in ipairs(cands) do
       local t = c.target
       if t and t.fluid_id then
@@ -522,12 +528,18 @@ local function select_autoconnect_candidates(cands, source_fluid)
         if not top_pref then
           top_pref = cp
           top_rank = cr
-          first_f = c
-        elseif cp == top_pref and cr == top_rank and first_f and first_f.target then
-          if M.check_fluid_conflict(first_f.target.fluid_id, t.fluid_id)
-            and c.dir ~= shared.opposite_dir(first_f.dir) then
+          top_fluid = t.fluid_id
+          top_fluid_dir = c.dir
+        elseif cp == top_pref and cr == top_rank and top_fluid and top_fluid_dir then
+          if M.check_fluid_conflict(top_fluid, t.fluid_id)
+            and c.dir ~= shared.opposite_dir(top_fluid_dir) then
             skip_top_ambiguous = true
             break
+          end
+          local merged = M.merge_fluid_id(top_fluid, t.fluid_id)
+          if merged ~= top_fluid then
+            top_fluid = merged
+            top_fluid_dir = c.dir
           end
         else
           break
@@ -547,9 +559,7 @@ local function select_autoconnect_candidates(cands, source_fluid)
     if not is_ambiguous_cand then
       if (not skip_top_ambiguous) or (t.fluid_id == nil) then
         if not M.check_fluid_conflict(locked_fluid, t.fluid_id) then
-          if (not locked_fluid) and t.fluid_id then
-            locked_fluid = t.fluid_id
-          end
+          locked_fluid = M.merge_fluid_id(locked_fluid, t.fluid_id)
           accepted[#accepted + 1] = c
         end
       end
@@ -600,7 +610,8 @@ local function scan_autoconnect_directions(surface, pos, reach, source_fluid, se
       if not shared.has_bit(wmask, bit) then
         local rescan = M.scan_autoconnect_target(surface, pos, dir, reach, locked_fluid, self_cat, recent_set, locked_fluid, fluid_cache, expected_force, collision_layers)
         if rescan and (not M.check_fluid_conflict(locked_fluid, rescan.fluid_id))
-          and (had_cand_dir[dir] or rescan.fluid_id == locked_fluid) then
+          and (had_cand_dir[dir] or M.fluids_compatible(locked_fluid, rescan.fluid_id)) then
+          locked_fluid = M.merge_fluid_id(locked_fluid, rescan.fluid_id)
           wmask = shared.set_bit(wmask, bit)
           table.insert(peers, { dir = dir, bit = bit, target = rescan })
         end
@@ -932,18 +943,15 @@ function M.autoconnect_underground_pipe(entity, player, recent_set, preferred_fl
   end
 
   local effective_locked_fluid = source_fluid
-  if not effective_locked_fluid then
-    for _, c in ipairs(executed_peers) do
-      if c.target and c.target.fluid_id then
-        effective_locked_fluid = c.target.fluid_id
-        break
-      end
+  for _, c in ipairs(executed_peers) do
+    if c.target and c.target.fluid_id then
+      effective_locked_fluid = M.merge_fluid_id(effective_locked_fluid, c.target.fluid_id)
     end
   end
   local fluid_propagated = false
   if effective_locked_fluid ~= nil then
     for _, c in ipairs(executed_peers) do
-      if c.target and c.target.fluid_id == nil then
+      if c.target and c.target.fluid_id ~= effective_locked_fluid then
         fluid_propagated = true
         break
       end
@@ -1114,17 +1122,14 @@ function M.apply_on_built(entity, player, cursor_info, replaced, recent_set, pre
       return nil, nil, false
     end
     local effective_locked_fluid = source_fluid
-    if not effective_locked_fluid then
-      for _, pr in ipairs(peers) do
-        if pr.target and pr.target.fluid_id then
-          effective_locked_fluid = pr.target.fluid_id
-          break
-        end
+    for _, pr in ipairs(peers) do
+      if pr.target and pr.target.fluid_id then
+        effective_locked_fluid = M.merge_fluid_id(effective_locked_fluid, pr.target.fluid_id)
       end
     end
     local fluid_propagated = false
     for _, pr in ipairs(peers) do
-      if effective_locked_fluid ~= nil and pr.target.fluid_id == nil then
+      if effective_locked_fluid ~= nil and pr.target.fluid_id ~= effective_locked_fluid then
         fluid_propagated = true
       end
       local can_peer, plan = plan_peer_expansion(pr, true, player, actor_force, true)
@@ -1189,17 +1194,14 @@ function M.apply_on_built(entity, player, cursor_info, replaced, recent_set, pre
   M.add_delta(deltas, user_item, cpp_consumed_user - shared.item_cost(kind, accepted_wmask), self_qual)
 
   local effective_locked_fluid = source_fluid
-  if not effective_locked_fluid then
-    for _, ap in ipairs(accepted_peers) do
-      if ap.pr.target and ap.pr.target.fluid_id then
-        effective_locked_fluid = ap.pr.target.fluid_id
-        break
-      end
+  for _, ap in ipairs(accepted_peers) do
+    if ap.pr.target and ap.pr.target.fluid_id then
+      effective_locked_fluid = M.merge_fluid_id(effective_locked_fluid, ap.pr.target.fluid_id)
     end
   end
   local fluid_propagated = false
   for _, ap in ipairs(accepted_peers) do
-    if effective_locked_fluid ~= nil and ap.pr.target.fluid_id == nil then
+    if effective_locked_fluid ~= nil and ap.pr.target.fluid_id ~= effective_locked_fluid then
       fluid_propagated = true
     end
     if ap.plan then

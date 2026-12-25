@@ -135,7 +135,12 @@ local function update_cursor_fluid_from_entity(player, entity, tier_override, fa
   storage.cursor_fluid = storage.cursor_fluid or {}
   storage.cursor_tier = storage.cursor_tier or {}
   if entity and entity.valid then
-    storage.cursor_fluid[player.index] = core.get_entity_fluid_id(entity) or fallback_fluid
+    local ef = core.get_entity_fluid_id(entity)
+    if ef and fallback_fluid and not core.check_fluid_conflict(ef, fallback_fluid) then
+      storage.cursor_fluid[player.index] = core.merge_fluid_id(ef, fallback_fluid)
+    else
+      storage.cursor_fluid[player.index] = ef or fallback_fluid
+    end
   else
     storage.cursor_fluid[player.index] = fallback_fluid
   end

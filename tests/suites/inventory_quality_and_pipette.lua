@@ -282,8 +282,8 @@ table.insert(cases, {
       or nil
     local non_pipe = mach_name and surface.create_entity({ name = mach_name, position = { 12.5, 0.5 }, force = "player" }) or nil
 
-    local live_ok = (core.get_live_pipeline_fluid(filled_pipe) == FLUID_A)
-      and (core.get_live_pipeline_fluid(filled_cfh) == FLUID_A)
+    local live_ok = (core.fluid_base_name(core.get_live_pipeline_fluid(filled_pipe)) == FLUID_A)
+      and (core.fluid_base_name(core.get_live_pipeline_fluid(filled_cfh)) == FLUID_A)
       and (core.get_live_pipeline_fluid(empty_pipe) == nil)
       and (core.get_live_pipeline_fluid(ghost_pipe) == nil)
       and ((dry_pump == nil) or (core.get_live_pipeline_fluid(dry_pump) == nil))
@@ -305,7 +305,7 @@ table.insert(cases, {
     local seeded = storage.cursor_fluid[player.index]
     local rset_after = core.get_player_recent_set(player)
     local proj = core.compute_projected_mask(surface, { 20.5, 20.5 }, t1_id, "utu", D.north, rset_after, seeded)
-    local seed_ok = (seeded == FLUID_A) and (rset_after == nil) and (proj == 2)
+    local seed_ok = (core.fluid_base_name(seeded) == FLUID_A) and (rset_after == nil) and (proj == 2)
 
     -- 3. Same-tier switch preserves existing cursor_fluid (FLUID_B) while hovering FLUID_A
     storage.cursor_fluid[player.index] = FLUID_B
